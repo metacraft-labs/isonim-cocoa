@@ -10,14 +10,61 @@ import UIKit
 //                             store).
 // - `isonim_settings_start` → the settings demo (the SettingsVM over the
 //                             demo catalog).
+//
+// Each `*_start` has a `*_stop` that disposes of what it built: the View's
+// reactive root, the ViewModel and the run-loop pump, and removes the
+// rendered views from the host view. A stop with nothing mounted does
+// nothing. A `*_start` replaces its own previous mount, but not the other
+// demo's, so the controller stops the demo it started before it starts the
+// other one, and when it goes away (see `NimDemo`).
 @_silgen_name("isonim_task_start")
 private func isonim_task_start(_ rootView: UnsafeMutableRawPointer,
                                _ width: Double, _ height: Double,
                                _ saTop: Double, _ saBottom: Double)
+@_silgen_name("isonim_task_stop")
+private func isonim_task_stop()
 @_silgen_name("isonim_settings_start")
 private func isonim_settings_start(_ rootView: UnsafeMutableRawPointer,
                                    _ width: Double, _ height: Double,
                                    _ saTop: Double, _ saBottom: Double)
+@_silgen_name("isonim_settings_stop")
+private func isonim_settings_stop()
+
+/// The demos the Stream library holds, each with its pair of entry points.
+private enum NimDemo {
+    case task
+    case settings
+
+    /// The demo the `ISONIM_DEMO` environment variable names: `settings`
+    /// selects the settings demo; anything else, or unset, the task app.
+    static var selected: NimDemo {
+        ProcessInfo.processInfo.environment["ISONIM_DEMO"] == "settings"
+            ? .settings : .task
+    }
+
+    /// Mount the demo into `rootView` with the view's logical size and
+    /// safe-area insets. Replaces a previous mount of the same demo.
+    func start(_ rootView: UnsafeMutableRawPointer, size: CGSize,
+               insets: UIEdgeInsets) {
+        switch self {
+        case .task:
+            isonim_task_start(rootView, Double(size.width), Double(size.height),
+                              Double(insets.top), Double(insets.bottom))
+        case .settings:
+            isonim_settings_start(rootView,
+                                  Double(size.width), Double(size.height),
+                                  Double(insets.top), Double(insets.bottom))
+        }
+    }
+
+    /// Dispose of the demo's mount; does nothing when it has none.
+    func stop() {
+        switch self {
+        case .task: isonim_task_stop()
+        case .settings: isonim_settings_stop()
+        }
+    }
+}
 
 /// Hosts the Nim-rendered UI **and** drives the frame-readback
 /// loop. Pixels are pulled with `UIGraphicsImageRenderer` once per
@@ -49,6 +96,10 @@ final class FrameStreamingViewController: UIViewController {
     // The safe-area insets the Nim app was mounted with; nil until it is.
     private var mountedInsets: UIEdgeInsets?
 
+    // The demo this controller started, so it can stop that one (and only
+    // that one) on a switch and on teardown; nil while none is mounted.
+    private var mountedDemo: NimDemo?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         // The demos' screen background (both paint #0F0F17), so the
@@ -75,17 +126,19 @@ final class FrameStreamingViewController: UIViewController {
     }
 
     /// Hand the view to Nim with its current bounds and safe-area insets.
-    /// Which entry point we call depends on the `ISONIM_DEMO` env var the
+    /// Which demo we start depends on the `ISONIM_DEMO` env var the
     /// screenshot tool injects via `xcrun devicectl process launch
-    /// --environment-variables`:
+    /// --environment-variables` (see `NimDemo.selected`):
     ///
     ///   - `settings` → seeded SettingsVM demo
     ///   - anything else, or unset → the task app
     ///
     /// We stick to a single bundle id (Personal Team caps the dev account
     /// at 3 active provisioned apps) and route inside the VC instead of
-    /// shipping separate Stream variants. Both entry points replace a
-    /// previous mount when called again.
+    /// shipping separate Stream variants. Called again, a demo's start
+    /// replaces its own previous mount; a different demo than the mounted
+    /// one is started only after the mounted one is stopped, so the
+    /// previous View's effects never keep observing a disposed ViewModel.
     private func mountNimApp() {
         let bounds = view.bounds
         let insets = view.safeAreaInsets
@@ -93,17 +146,13 @@ final class FrameStreamingViewController: UIViewController {
         // which re-enters `viewDidLayoutSubviews`; it must see the app as
         // mounted already, or it would mount it again, recursively.
         mountedInsets = insets
-        let ptr = Unmanaged.passUnretained(view).toOpaque()
-        let demo = ProcessInfo.processInfo.environment["ISONIM_DEMO"] ?? "task"
-        if demo == "settings" {
-            isonim_settings_start(ptr,
-                                  Double(bounds.width), Double(bounds.height),
-                                  Double(insets.top), Double(insets.bottom))
-        } else {
-            isonim_task_start(ptr,
-                              Double(bounds.width), Double(bounds.height),
-                              Double(insets.top), Double(insets.bottom))
+        let demo = NimDemo.selected
+        if let previous = mountedDemo, previous != demo {
+            previous.stop()
         }
+        mountedDemo = demo
+        let ptr = Unmanaged.passUnretained(view).toOpaque()
+        demo.start(ptr, size: bounds.size, insets: insets)
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -148,6 +197,11 @@ final class FrameStreamingViewController: UIViewController {
 
     deinit {
         displayLink?.invalidate()
+        // Dispose of the Nim app while the host view it renders into is
+        // still alive (the controller releases its view after `deinit`).
+        // The Nim side keeps the mount, and the run-loop pump that turns its
+        // event loop, until it is stopped; nothing else ends it.
+        mountedDemo?.stop()
         // Hygiene: re-enable the idle timer when the VC tears down.
         // FrameStreamingViewController is the singleton root in the
         // Stream scheme so this normally never fires, but pairing the

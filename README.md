@@ -208,7 +208,10 @@ the main run loop (`isonim_cocoa/run_loop_pump`). The Stream target links
 `build/libstream_nim_ios.a` (`just build-nim-sim-stream` /
 `build-nim-ios-stream`), one Nim library holding both the task app and the
 settings demo (`ISONIM_DEMO=settings`), so the app carries one Nim
-runtime. `IsoNim-Baseline` and `IsoNim-Native` are pure Swift references.
+runtime. Its controller calls `isonim_task_start` or
+`isonim_settings_start`, and the matching `isonim_task_stop` or
+`isonim_settings_stop` when it goes away or before it starts the other
+demo. `IsoNim-Baseline` and `IsoNim-Native` are pure Swift references.
 
 ## Related projects
 
