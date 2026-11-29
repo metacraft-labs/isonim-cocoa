@@ -15,9 +15,9 @@
 ##   shows the store's three sample tasks and lays every row out, with the
 ##   summary bar as wide as the width it is given;
 ## - an action's answer reaches the views only when the app's event loop is
-##   pumped, and the main run-loop observer the mount installs does pump
-##   it (UIKit runs no Nim event loop, so without it a tap changes
-##   nothing);
+##   pumped, and the main run-loop pump the mount starts does pump it
+##   (UIKit runs no Nim event loop, so without it a tap changes nothing),
+##   waking the run loop for an answer that arrives on a timer;
 ## - text typed into the field is what Add saves: the field's edits reach
 ##   the ViewModel's draft, delivered through the target-actions UIKit
 ##   holds for the field and the button;
@@ -32,50 +32,11 @@ import std/unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/uikit/views
 import isonim_cocoa/testing/uikit_events
+import isonim_cocoa/testing/main_run_loop
 import task_app/main_ios
+import task_app/core/network_services
+import task_app/core/real_service
 import nim_everywhere/async_compat
-
-# ---------------------------------------------------------------------------
-# Main run loop, to show that the mount's observer pumps the app
-# ---------------------------------------------------------------------------
-
-type
-  CFStringRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
-  CFRunLoopRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
-  CFRunLoopTimerRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
-  CFRunLoopTimerCallBack = proc(timer: CFRunLoopTimerRef; info: pointer) {.cdecl.}
-
-var kCFRunLoopDefaultMode {.importc, header: "<CoreFoundation/CoreFoundation.h>".}: CFStringRef
-
-proc CFAbsoluteTimeGetCurrent(): cdouble
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-proc CFRunLoopGetMain(): CFRunLoopRef
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-proc CFRunLoopTimerCreate(allocator: pointer; fireDate, interval: cdouble;
-                          flags: culong; order: clong;
-                          callout: CFRunLoopTimerCallBack;
-                          context: pointer): CFRunLoopTimerRef
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-proc CFRunLoopAddTimer(rl: CFRunLoopRef; timer: CFRunLoopTimerRef;
-                       mode: CFStringRef)
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-proc CFRunLoopRunInMode(mode: CFStringRef; seconds: cdouble;
-                        returnAfterSourceHandled: bool): cint
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-proc CFRelease(cf: pointer)
-  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
-
-proc noopTimer(timer: CFRunLoopTimerRef; info: pointer) {.cdecl.} = discard
-
-proc runMainLoopOnce() =
-  ## Run the main run loop until a one-shot timer 50 ms away fires. The
-  ## loop goes to sleep waiting for it, so its before-waiting observers run
-  ## once, as they do after UIKit has handled a tap.
-  let timer = CFRunLoopTimerCreate(nil, CFAbsoluteTimeGetCurrent() + 0.05,
-                                   0, 0, 0, noopTimer, nil)
-  CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode)
-  discard CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, true)
-  CFRelease(timer)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -197,7 +158,7 @@ suite "iOS task app entry":
     check uiTextFieldGetText(Id(field)) == ""
     unmountTaskApp(m)
 
-  test "the mount's main run-loop observer pumps the app":
+  test "the mount's main run-loop pump pumps the app":
     let host = newHost()
     let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom)
     UIKitRenderer().fireEvent(rowSwitch(rows(m)[1]), "click")
@@ -208,6 +169,28 @@ suite "iOS task app entry":
     unmountTaskApp(m)
     # Removed with the mount: a later turn of the loop runs nothing of it.
     runMainLoopOnce()
+
+  test "answers that arrive on a timer are shown with no manual drain":
+    # The task service behind a simulated connection that answers 50 ms
+    # after each request: the answer is a timer in Nim's event loop, which
+    # the mount's run-loop pump must wake the main run loop for. Nothing
+    # here drains the event loop: the main run loop only runs.
+    let slow = NetworkProfile(name: "test", label: "Test", latencyMs: 50)
+    let vm = newTaskAppVM(
+      newTaskService(fixtureStore(InboxTasks)).withNetwork(slow))
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom, vm = vm)
+    check totalCount(m.vm) == 0      # the first read is still on its way
+    let ran = runMainLoopFor(1.0, proc(): bool = rows(m).len == 3)
+    check totalCount(m.vm) == 3
+    let rs = rows(m)
+    check rs.len == 3
+    if rs.len == 3:
+      check rowLabel(rs[0]) == "Buy groceries"
+      check frameOf(rs[2]).size.height > 0   # laid out after delivery
+    check ran >= 0.05
+    check ran < 1.0
+    unmountTaskApp(m)
 
   test "unmounting disposes the ViewModel and detaches the views":
     let host = newHost()
