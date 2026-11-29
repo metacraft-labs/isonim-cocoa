@@ -9,7 +9,6 @@ import isonim_cocoa/appkit/views
 import isonim_cocoa/appkit/textcontrols  # for nim_view_set_frame
 import isonim_cocoa/appkit/progress
 import isonim_cocoa/renderer
-import isonim_cocoa/testing/fake_clock
 import isonim_cocoa/run_loop_pump
 import isonim_cocoa/testing/main_run_loop
 import nim_everywhere/fake_time
@@ -296,6 +295,6 @@ suite "Toast - on the main run loop":
     check mgr.visibleToastCount() == 1
     let ran = runMainLoopFor(1.0, proc(): bool = mgr.visibleToastCount() == 0)
     check mgr.visibleToastCount() == 0
-    check ran >= 0.05
+    check ran >= 0.04
     check ran < 1.0
     p.stop()

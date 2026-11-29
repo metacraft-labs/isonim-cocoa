@@ -73,13 +73,13 @@ test-renderer:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
 
 # Run test infrastructure tests (nimcache locality, `just test` coverage,
-# FakeClock, snapshots). `test_just_test_runs_every_suite` asks
+# the timers the AppKit bindings schedule on, snapshots). `test_just_test_runs_every_suite` asks
 # `just --dry-run test` which suites this recipe tree runs and fails naming
 # any `tests/test_*.nim` it misses, so a new suite must be added to a recipe.
 test-infra:
     nim c -r --outdir:build/tests --hints:off tests/test_nimcache_is_worktree_local.nim
     nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_just_test_runs_every_suite tests/test_just_test_runs_every_suite.nim
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_fake_clock tests/test_fake_clock.nim
+    nim c -r --outdir:build/tests --nimcache:nimcache/test_main_thread_timers tests/test_main_thread_timers.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
 
 # Run the loading boundary tests: the Cocoa `Loading` in real AppKit views

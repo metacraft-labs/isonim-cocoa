@@ -5,7 +5,7 @@
 ## direct Objective-C runtime FFI). Its ``src/`` tree — and every test that
 ## reaches ``isonim_cocoa/objc_runtime`` (directly or transitively through
 ## ``isonim_cocoa/renderer`` / ``isonim_cocoa/foundation`` /
-## ``isonim_cocoa/appkit/*`` / ``isonim_cocoa/testing/fake_clock`` etc.) —
+## ``isonim_cocoa/appkit/*`` / ``isonim_cocoa/testing/*`` etc.) —
 ## is **macOS-only by construction**: ``src/isonim_cocoa/objc_runtime.nim``
 ## FFI-imports ``<objc/runtime.h>`` / ``<objc/message.h>`` unconditionally,
 ## which do not exist on a Linux host (verified: ``nim c`` fails at the C
@@ -107,7 +107,7 @@
 ##       - ``tests/test_snapshots.nim``          (appkit/views + snapshots)
 ##       - ``tests/test_textcontrols.nim``       (appkit/textcontrols)
 ##       - ``tests/test_theme_cocoa.nim``        (isonim/theming + renderer)
-##       - ``tests/test_fake_clock.nim``         (testing/fake_clock → objc_runtime)
+##       - ``tests/test_main_thread_timers.nim`` (run_loop_pump + testing/main_run_loop)
 ##       - ``tests/test_cross_renderer.nim``     (isonim/* + renderer)
 ##       - ``tests/test_scenario_snapshots.nim`` (isonim/* + renderer)
 ##       - ``tests/test_loading.nim``            (isonim/* + renderer + loading)

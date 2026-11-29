@@ -30,8 +30,8 @@
 ##      (named `*Phase`, `*State`, `*Status` or `*Stage`) with a loading,
 ##      pending, busy, fetching, in-flight, waiting or refreshing member.
 ## The second rule is scoped to IsoNim code on purpose: the AppKit bindings
-## keep queues of pending main-thread callbacks (`appkit/scheduler`), pending
-## timers (`testing/fake_clock`) and capture frame counters of their own,
+## keep queues of pending main-thread callbacks (`appkit/scheduler`), toast
+## queues (`appkit/progress`) and capture frame counters of their own,
 ## which are state of the platform layer and not a reactive read.
 ##
 ## WHY THE GATE CANNOT PASS VACUOUSLY. It asserts the scope it read (enough

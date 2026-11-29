@@ -9,7 +9,7 @@ import isonim_cocoa/appkit/autolayout
 import isonim_cocoa/appkit/scrollview
 import isonim_cocoa/appkit/tableview
 import isonim_cocoa/renderer
-import isonim_cocoa/testing/fake_clock
+import isonim_cocoa/testing/main_run_loop
 import isonim_cocoa/testing/snapshots
 
 # Use temp dir for snapshot golden files

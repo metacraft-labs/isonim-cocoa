@@ -8,7 +8,6 @@ import isonim_cocoa/appkit/window
 import isonim_cocoa/appkit/lifecycle
 import isonim_cocoa/appkit/scheduler
 import isonim_cocoa/renderer
-import isonim_cocoa/testing/fake_clock
 import isonim_cocoa/run_loop_pump
 import isonim_cocoa/testing/main_run_loop
 import nim_everywhere/[fake_time, time]

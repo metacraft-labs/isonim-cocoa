@@ -7,7 +7,7 @@ import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
 import isonim_cocoa/appkit/accessibility
 import isonim_cocoa/renderer
-import isonim_cocoa/testing/fake_clock
+import isonim_cocoa/testing/main_run_loop
 
 # ===========================================================================
 # Auto-roles

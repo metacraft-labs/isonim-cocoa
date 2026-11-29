@@ -10,7 +10,8 @@
 ## the run loop's mode from being empty (`CFRunLoopRunInMode` returns at
 ## once from an empty mode instead of sleeping) and wakes the loop at the
 ## deadline, so a run lasts at most its bound and a test that waits for
-## something that never comes fails instead of hanging.
+## something that never comes fails instead of hanging. `pumpRunLoop` never
+## sleeps at all: it handles only what is already due.
 
 {.passL: "-framework CoreFoundation".}
 
@@ -115,3 +116,17 @@ proc runMainLoopOnce*() =
   discard CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, true)
   CFRunLoopTimerInvalidate(timer)
   CFRelease(timer)
+
+proc pumpRunLoop*(maxIterations: int = 10) =
+  ## Handle what is already due on the calling thread's run loop (sources
+  ## signalled by `dispatch_async`, `performSelector:`, notification
+  ## delivery, timers past their fire date) without waiting: up to
+  ## `maxIterations` passes of the default mode with a zero timeout,
+  ## stopping early once the mode has no sources left
+  ## (`kCFRunLoopRunFinished`). Fake time is not touched: a test moves it
+  ## itself (`FakeAsyncContext.advance`) and pumps afterwards.
+  ## https://developer.apple.com/documentation/corefoundation/1541988-cfrunloopruninmode
+  const kCFRunLoopRunFinished = 1
+  for i in 0..<maxIterations:
+    if CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false) == kCFRunLoopRunFinished:
+      break

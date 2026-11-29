@@ -98,13 +98,13 @@ scripted scenario). Run them via that repo's `just test` recipe.
 
 The renderer + bindings tests in this repo cover the Cocoa-specific
 surface (ObjC runtime, AppKit view wrappers, the `RendererBackend`
-impl, snapshots, fake clocks):
+impl, snapshots, the timers the bindings schedule on):
 
 ```bash
 just test                 # headless: ObjC runtime + views + renderer + infra + bindings + theme + capture + loading + retired-API gate
 just test-bindings        # AppKit bindings: accessibility, Auto Layout, dialogs, lifecycle, media, navigation, progress, scroll/table, selection and text controls
 just test-theme           # IsoNim theme tokens applied by CocoaRenderer
-just test-infra           # nimcache locality, `just test` runs every tests/test_*.nim, FakeClock, snapshots
+just test-infra           # nimcache locality, `just test` runs every tests/test_*.nim, binding timers, snapshots
 just test-capture         # Metal capture and VideoToolbox encoder suites (the ones `just build` compiles)
 just test-loading         # the Loading boundary, and IsoNim's conformance suite for it
 just test-no-legacy-apis  # no retired resource/suspense/transition API, no hand-written async state
@@ -163,7 +163,7 @@ isonim-cocoa/
 │   ├── appkit/                     # NSView wrappers (window, layout, ...)
 │   ├── uikit/                      # UIView wrappers (iOS counterparts)
 │   ├── renderer/                   # Renderer-internal helpers
-│   └── testing/                    # FakeClock + snapshot utilities
+│   └── testing/                    # Run-loop + snapshot utilities
 ├── scripts/                        # iOS simulator test runner
 └── tests/                          # Nim test suite
 ```
