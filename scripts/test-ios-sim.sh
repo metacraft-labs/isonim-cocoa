@@ -3,8 +3,15 @@
 # them on a simulator device, for the UIKit renderer, which needs UIKit and so
 # cannot be linked for the macOS target the other suites use.
 #
-# Usage: scripts/test-ios-sim.sh tests/test_a.nim [tests/test_b.nim ...]
+# Usage: scripts/test-ios-sim.sh tests/test_a.nim [tests/test_b.m ...]
 #        (`just test-ios-sim` passes the UIKit suites.)
+#
+# A `.nim` file is a Nim test program. A `.m` file is an Objective-C driver
+# for an app's Nim library: its `// test-ios-sim-library: <module.nim>`
+# line names the module, which is built into a static library by
+# `build-nim-ios-lib.sh` (the script that builds the apps' libraries) and
+# linked into the driver as the app targets link theirs. The driver has its
+# own `main` and calls the library's C entry points, as the Swift shells do.
 #
 # HOW IT WORKS
 #   1. Resolves Xcode (the developer directory `xcode-select -p` names, or
@@ -14,7 +21,7 @@
 #      one that is already booted. If the device is shut down it is booted
 #      and, when the script exits, shut down again, so the host is left as it
 #      was found.
-#   3. Builds each test with the dev shell's (or PATH's) `nim`, as a plain
+#   3. Builds each Nim test with the dev shell's (or PATH's) `nim`, as a plain
 #      executable for the simulator: `--os:macosx -d:ios` (iOS is Darwin to
 #      Nim, the same choice `build-nim-ios.sh` makes) with
 #      `scripts/ios-sim-cc.sh` as the C compiler and linker, which runs
@@ -35,7 +42,8 @@
 # wrappers never reach it.
 #
 # Artefacts: executables in build/ios-sim/, intermediates in
-# nimcache/ios-sim/<stem>/ (both ignored by git, both small).
+# nimcache/ios-sim/<stem>/; a driver's library in build/lib<stem>.a, its
+# intermediates in nimcache/ios-<stem>-sim/ (all ignored by git).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -124,16 +132,41 @@ PASSED=()
 FAILED=()
 for src in "$@"; do
   [ -f "$src" ] || die "no such test file: $src"
-  stem="$(basename "$src" .nim)"
-  bin="$ROOT/build/ios-sim/$stem"
-  echo "test-ios-sim: building $src for $TARGET"
-  nim c --hints:off \
-    --os:macosx -d:ios --cpu:"$NIMCPU" \
-    --cc:clang \
-    --clang.exe:"$SCRIPT_DIR/ios-sim-cc.sh" \
-    --clang.linkerexe:"$SCRIPT_DIR/ios-sim-cc.sh" \
-    --nimcache:"nimcache/ios-sim/$stem" \
-    --out:"$bin" "$src"
+  case "$src" in
+    *.nim)
+      stem="$(basename "$src" .nim)"
+      bin="$ROOT/build/ios-sim/$stem"
+      echo "test-ios-sim: building $src for $TARGET"
+      nim c --hints:off \
+        --os:macosx -d:ios --cpu:"$NIMCPU" \
+        --cc:clang \
+        --clang.exe:"$SCRIPT_DIR/ios-sim-cc.sh" \
+        --clang.linkerexe:"$SCRIPT_DIR/ios-sim-cc.sh" \
+        --nimcache:"nimcache/ios-sim/$stem" \
+        --out:"$bin" "$src"
+      ;;
+    *.m)
+      # An app-library driver: the Nim module named on its
+      # `// test-ios-sim-library: <module.nim>` line is built into a static
+      # library by `build-nim-ios-lib.sh`, the script that builds the apps'
+      # libraries, under the driver's own name (so the apps' archives are
+      # not replaced), and the driver is linked against it the way the app
+      # targets link theirs: a plain `-l`, no `-force_load`, so only the
+      # objects the entry points reach are linked.
+      stem="$(basename "$src" .m)"
+      bin="$ROOT/build/ios-sim/$stem"
+      module="$(sed -n 's|^// test-ios-sim-library: *||p' "$src" | head -1)"
+      [ -n "$module" ] || die "$src has no '// test-ios-sim-library: <module.nim>' line"
+      echo "test-ios-sim: building $module as lib$stem.a for the simulator"
+      "$ROOT/build-nim-ios-lib.sh" "$module" "$stem" sim >/dev/null
+      echo "test-ios-sim: building $src for $TARGET"
+      "$SCRIPT_DIR/ios-sim-cc.sh" -fobjc-arc -I"$ROOT/tests" "$src" \
+        -L"$ROOT/build" -l"$stem" \
+        -framework UIKit -framework Foundation -lc++ \
+        -o "$bin"
+      ;;
+    *) die "not a Nim test or an Objective-C driver: $src" ;;
+  esac
   echo "test-ios-sim: running $stem on $NAME"
   status=0
   xc simctl spawn "$UDID" "$bin" || status=$?

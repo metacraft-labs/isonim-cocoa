@@ -10,7 +10,9 @@
 ## crashed in the allocator that way when the app linked both.
 ##
 ## The entries' C-ABI procs are `exportc`, so importing the modules is all
-## it takes for the library to export them.
+## it takes for the library to export them. Whichever entry is called first
+## runs the library's module initialisers (`isonim_cocoa/library_init`),
+## once for both.
 
 import task_app/main_ios
 import settings_app/main_ios_entry

@@ -156,8 +156,11 @@ test-scenarios:
 # and the task and settings app entries the iOS app's Nim-driven targets
 # link (`test_ios_task_entry`, `test_ios_settings_entry`, which also need
 # the `../isonim-examples` and `../isonim-render-serve` siblings, as the
-# `build-nim-ios-*.sh` scripts do). They
-# import UIKit or run as the iOS app does, so they are built for the
+# `build-nim-ios-*.sh` scripts do). The two `test_ios_*_library.m` drivers
+# check the apps' Nim libraries as the apps link them: each library is
+# built by `build-nim-ios-lib.sh` and called through its C entry points from
+# Objective-C, with no `NimMain` call by hand, as the Swift shells call it.
+# They import UIKit or run as the iOS app does, so they are built for the
 # simulator: `scripts/test-ios-sim.sh` cross-compiles each
 # as an iOS simulator executable with Xcode's clang and runs it with
 # `xcrun simctl spawn` on an available iPhone simulator (booting it, and
@@ -165,7 +168,7 @@ test-scenarios:
 # name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
 # fails the recipe. Runs inside or outside the dev shell.
 test-ios-sim:
-    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim
+    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim tests/test_ios_task_library.m tests/test_ios_stream_library.m
 
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis

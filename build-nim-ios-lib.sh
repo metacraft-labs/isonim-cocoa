@@ -19,6 +19,13 @@
 # Xcode's tools are named by absolute path to bypass the Nix compiler
 # wrappers, which do not support iOS cross-compilation.
 #
+# Module initialisation: with `--noMain` nothing in the library calls
+# `NimMain`, which runs every module's initialiser, and the Swift shells do
+# not call it either. Each C entry point calls `ensureNimInitialised`
+# (`src/isonim_cocoa/library_init.nim`) first, which runs `NimMain` once per
+# process. A new entry point must do the same. `just test-ios-sim` links
+# the libraries this way and checks it (`tests/test_ios_*_library.m`).
+#
 # One library per app: every library this script makes carries a whole Nim
 # runtime (allocator, ORC cycle collector, exception machinery), under
 # symbol names that differ between two compiles. Linking two of them into

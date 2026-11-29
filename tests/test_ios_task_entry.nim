@@ -23,7 +23,10 @@
 ##   the ViewModel's draft, delivered through the target-actions UIKit
 ##   holds for the field and the button;
 ## - unmounting disposes the ViewModel and detaches the views, and the C
-##   ABI pair `isonim_task_start` / `isonim_task_stop` does the same.
+##   ABI pair `isonim_task_start` / `isonim_task_stop` does the same;
+## - the C entry, which initialises the Nim modules when the host has not
+##   (`isonim_cocoa/library_init`), does not initialise them again in a
+##   process where `NimMain` has run, as it has in this test program.
 ##
 ## NO MOCKS: real UIKit views created on the process's main thread, the
 ## real ViewModel and the real task service over an in-memory store (the
@@ -38,6 +41,7 @@ import task_app/main_ios
 import task_app/core/network_services
 import task_app/core/real_service
 import nim_everywhere/async_compat
+import isonim/theming/theme
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -224,3 +228,13 @@ suite "iOS task app entry":
     isonim_task_stop()
     check uiSubviewCount(host) == 0
     isonim_task_stop()       # nothing to stop
+
+  test "an entry call does not run the module initialisers again":
+    # `activeTheme` is set by isonim's theme module initialiser; a second
+    # run of the initialisers would put the native theme back.
+    setTheme(isoTheme())
+    let host = newHost()
+    isonim_task_start(pointer(host), ScreenW, ScreenH, SafeTop, SafeBottom)
+    isonim_task_stop()
+    check activeTheme.name == "iso"
+    setTheme(nativeTheme())
