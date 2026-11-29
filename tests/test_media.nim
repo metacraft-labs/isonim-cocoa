@@ -30,35 +30,46 @@ suite "WKWebView - load HTML":
   setup:
     resetTree()
 
-  test "loadHTMLString initiates load or sets state":
+  test "loadHTMLString starts a navigation to about:blank":
+    # `isLoading` and `URL` are KVO-observable WKWebView properties
+    # (https://developer.apple.com/documentation/webkit/wkwebview/isloading,
+    # https://developer.apple.com/documentation/webkit/wkwebview/url).
+    # WebKit reports a navigation as loading, and reports its URL, from the
+    # moment the API call is made: `PageLoadState::isLoading` and
+    # `PageLoadState::activeURL` both answer from the pending API request
+    # before the web content process has done anything
+    # (https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/PageLoadState.cpp).
+    # So both are asserted synchronously, before the run loop is pumped:
+    # once it runs, the web content process may finish (or fail) the load at
+    # any time, and the observable state stops being deterministic.
     let wv = newWKWebView(300, 300)
+    # A fresh web view has no navigation: not loading, no URL.
+    check webViewIsLoading(wv) == false
+    check webViewURL(wv) == ""
     webViewLoadHTML(wv, "<html><body><p>Hello</p></body></html>")
-    # After calling loadHTMLString, the web view should either be loading
-    # or have already completed (very fast for small HTML). Either state
-    # proves the API was invoked successfully.
+    # With a nil base URL, `loadHTMLString:baseURL:` navigates to
+    # about:blank (https://developer.apple.com/documentation/webkit/wkwebview/loadhtmlstring(_:baseurl:)).
+    check webViewIsLoading(wv) == true
+    check webViewURL(wv) == "about:blank"
     pumpRunLoop(50)
-    let loading = webViewIsLoading(wv)
-    let url = webViewURL(wv)
-    # At least one of these should indicate the load was initiated:
-    # - isLoading == true (still loading)
-    # - url != "" (loaded, URL set to about:blank or similar)
-    # - Neither (headless WKWebView with no process — API still callable)
-    # Verify webViewIsLoading returns a valid boolean
-    check loading == true or loading == false  # proves the API works
     release(wv)
 
 suite "WKWebView - load URL and navigation":
   setup:
     resetTree()
 
-  test "loadURL is callable and navigation methods work":
+  test "loadURL starts a navigation; navigation methods do not crash":
     let wv = newWKWebView(300, 300)
+    check webViewIsLoading(wv) == false
     webViewLoadURL(wv, "https://example.com")
+    # As in the loadHTMLString test above, `loadRequest:` makes the request
+    # pending synchronously, so the web view reports it as loading and
+    # reports its (normalised) URL before any network or web-process work.
+    # Checked before pumping, so the result does not depend on whether the
+    # host can reach the network.
+    check webViewIsLoading(wv) == true
+    check webViewURL(wv) == "https://example.com/"
     pumpRunLoop(20)
-    # Verify isLoading is queryable (may be true or false depending
-    # on whether the web content process started)
-    let loading = webViewIsLoading(wv)
-    check loading == true or loading == false
     # Navigation methods should not crash on empty/loading web view
     webViewGoBack(wv)
     webViewGoForward(wv)

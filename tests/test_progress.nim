@@ -84,10 +84,16 @@ suite "NSSpinner - start/stop":
 
   test "startAnimation and stopAnimation do not crash":
     let s = newNSSpinner()
+    # A crash-only smoke test: NSProgressIndicator has no public getter for
+    # its animation state
+    # (https://developer.apple.com/documentation/appkit/nsprogressindicator),
+    # so reaching `release` is the whole assertion. What can be checked is
+    # that starting and stopping leaves it an indeterminate indicator, the
+    # only kind `startAnimation:` animates.
     startSpinner(s)
+    check progressIsIndeterminate(s) == true
     stopSpinner(s)
-    # If we get here, no crash occurred
-    check true
+    check progressIsIndeterminate(s) == true
     release(s)
 
 # ===========================================================================
