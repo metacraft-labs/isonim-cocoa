@@ -102,3 +102,48 @@ jobs:
       # Cross-repo CI gating happens in the `isonim-examples`
       # workflow; this repo only verifies the renderer + bindings +
       # AppKit surface here.
+
+  ios-sim-tests:
+    name: UIKit tests (iOS simulator)
+    # `darwin, nix-darwin, aarch64-darwin` (the persistent macOS runners): the
+    # UIKit suites need a full Xcode with the iPhoneSimulator SDK, an iOS
+    # simulator runtime and a CoreSimulator device set the runner account can
+    # use. The persistent macOS runners have all three (Xcode is the selected
+    # developer directory there, and the runner account owns a device set);
+    # the ephemeral macOS VMs are built from a base image without Xcode, so
+    # the base `[self-hosted, macos, arm64]` set could hand this job a runner
+    # that cannot run it.
+    runs-on: [self-hosted, darwin, nix-darwin, aarch64-darwin]
+    # The suites build in well under a minute with a warm cache; the margin
+    # covers a cold build and a first simulator boot.
+    timeout-minutes: 30
+    # The persistent runners share one CoreSimulator device set, and
+    # `test-ios-sim.sh` boots the first available iPhone and shuts it down
+    # again when it booted it, so two of these jobs at once could shut a
+    # device down under each other. Run one at a time.
+    concurrency:
+      group: isonim-cocoa-ios-sim
+      cancel-in-progress: false
+    steps:
+      - name: Mint installation token for cross-repo sibling clones
+        id: ci_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+
+      - uses: actions/checkout@v4
+
+      - name: Setup dev env (clones .github/sibling-repos)
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          env-flavor: nix
+          gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+
+      # A missing Xcode, SDK, runtime or device fails this step rather than
+      # skipping it (see scripts/test-ios-sim.sh).
+      - name: Run UIKit suites on the iOS simulator
+        run: nix develop -c bash -c "just test-ios-sim"

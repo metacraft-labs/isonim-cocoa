@@ -133,8 +133,10 @@ which:
   shut down again when it finishes.
 
 It needs a full Xcode with an iOS simulator runtime, and fails (rather
-than skipping) when either is missing. `just test-all` includes it; the CI
-workflows run the `just test` recipes, which do not. Executables go to
+than skipping) when either is missing. `just test-all` includes it, and
+CI runs it as its own job (`ios-sim-tests` in `.github/workflows/ci.yml`)
+on the self-hosted macOS runners that have Xcode and a simulator runtime.
+Executables go to
 `build/ios-sim/`, intermediates to `nimcache/ios-sim/`.
 
 XCTests (iOS Simulator and device):

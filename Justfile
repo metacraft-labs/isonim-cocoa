@@ -174,8 +174,8 @@ test-ios-sim:
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
 
 # Run all tests including cross-renderer, scenarios and the UIKit suites on
-# the iOS simulator (macOS with Xcode and an iOS simulator runtime only; the
-# CI legs run the `test` recipes, see `.github/workflows/ci.yml`)
+# the iOS simulator (macOS with Xcode and an iOS simulator runtime only; CI
+# runs `test-ios-sim` as its own job, see `.github/workflows/ci.yml`)
 test-all: test test-cross test-scenarios test-ios-sim
 
 # ─────────────────────────────────────────────────────────────────────────────
