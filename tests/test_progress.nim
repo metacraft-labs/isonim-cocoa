@@ -10,6 +10,11 @@ import isonim_cocoa/appkit/textcontrols  # for nim_view_set_frame
 import isonim_cocoa/appkit/progress
 import isonim_cocoa/renderer
 import isonim_cocoa/testing/fake_clock
+import isonim_cocoa/run_loop_pump
+import isonim_cocoa/testing/main_run_loop
+import nim_everywhere/fake_time
+import isonim/core/clock
+import isonim/testing/test_utils
 import isonim_cocoa/testing/snapshots
 
 # Use temp dir for snapshot golden files
@@ -147,7 +152,7 @@ suite "Badge - overflow":
     release(b)
 
 # ===========================================================================
-# Toast (FakeClock auto-dismiss)
+# Toast (auto-dismiss on fake time)
 # ===========================================================================
 
 suite "Toast - lifecycle":
@@ -155,38 +160,63 @@ suite "Toast - lifecycle":
     resetTree()
 
   test "toast visible then dismissed after duration":
-    let clock = newFakeClock()
+    let ctx = newFakeAsyncContext()
+    ctx.install()
     let mgr = newToastManager()
-    mgr.showToast("Hello", 3.0, clock)
+    mgr.showToast("Hello", 3.0)
     check mgr.visibleToastCount() == 1
     check mgr.currentToastMessage() == "Hello"
     # Advance past duration
-    clock.advance(3.0)
+    ctx.advance(3000)
     pumpRunLoop()
     check mgr.visibleToastCount() == 0
+    ctx.uninstall()
+
+  test "toast stays visible until its whole duration has passed":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    let mgr = newToastManager()
+    mgr.showToast("Hello", 3.0)
+    ctx.advance(2999)
+    check mgr.visibleToastCount() == 1
+    ctx.advance(1)
+    check mgr.visibleToastCount() == 0
+    ctx.uninstall()
+
+  test "toast is dismissed on an installed IsoNim TestClock":
+    let tc = newTestClock()
+    let mgr = newToastManager()
+    withTestClock(tc, proc() =
+      mgr.showToast("Hello", 1.5)
+      tc.advance(1499)
+      check mgr.visibleToastCount() == 1
+      tc.advance(1)
+      check mgr.visibleToastCount() == 0)
 
 suite "Toast - queue":
   setup:
     resetTree()
 
   test "show 2 toasts, only 1 visible, second appears after first dismisses":
-    let clock = newFakeClock()
+    let ctx = newFakeAsyncContext()
+    ctx.install()
     let mgr = newToastManager()
-    mgr.showToast("First", 2.0, clock)
-    mgr.showToast("Second", 2.0, clock)
+    mgr.showToast("First", 2.0)
+    mgr.showToast("Second", 2.0)
     # Only the first should be visible
     check mgr.visibleToastCount() == 1
     check mgr.currentToastMessage() == "First"
     # Dismiss first
-    clock.advance(2.0)
+    ctx.advance(2000)
     pumpRunLoop()
     # Second should now be visible
     check mgr.visibleToastCount() == 1
     check mgr.currentToastMessage() == "Second"
     # Dismiss second
-    clock.advance(2.0)
+    ctx.advance(2000)
     pumpRunLoop()
     check mgr.visibleToastCount() == 0
+    ctx.uninstall()
 
 # ===========================================================================
 # Snapshots
@@ -253,3 +283,19 @@ suite "Snapshot - badge":
     let result = compareSnapshot(b, "badge_99plus", 40, 20)
     check result.matched
     release(b)
+
+suite "Toast - on the main run loop":
+  setup:
+    resetTree()
+
+  test "toast is dismissed after its duration of real time":
+    let p = newRunLoopPump()
+    p.start()
+    let mgr = newToastManager()
+    mgr.showToast("Real", 0.05)
+    check mgr.visibleToastCount() == 1
+    let ran = runMainLoopFor(1.0, proc(): bool = mgr.visibleToastCount() == 0)
+    check mgr.visibleToastCount() == 0
+    check ran >= 0.05
+    check ran < 1.0
+    p.stop()

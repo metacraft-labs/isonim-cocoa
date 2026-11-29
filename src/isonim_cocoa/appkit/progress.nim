@@ -1,11 +1,11 @@
 ## Progress, Activity & Badge wrappers — NSProgressIndicator, Badge (composite),
-## Toast (overlay with FakeClock auto-dismiss).
+## Toast (overlay with auto-dismiss on nim-everywhere's timer seam).
 
-import std/strutils
+import std/[math, strutils]
+import nim_everywhere/time
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
-import isonim_cocoa/testing/fake_clock
 
 {.passL: "-framework AppKit".}
 
@@ -156,8 +156,15 @@ proc isBadgeHidden*(badge: Id): bool =
   isHidden(badge)
 
 # ===========================================================================
-# Toast (overlay view with FakeClock auto-dismiss)
+# Toast (overlay view with timed auto-dismiss)
 # ===========================================================================
+#
+# A toast's dismissal is a one-shot timer on nim-everywhere's timer seam
+# (`scheduleAt`, `nim_everywhere/time`), the clock IsoNim's services use, so
+# the clock is injected, not chosen here. In an app the timer is a dispatcher
+# timer that `RunLoopPump` (`isonim_cocoa/run_loop_pump`) delivers from the
+# main `CFRunLoop`; a test installs a `FakeAsyncContext`
+# (`nim_everywhere/fake_time`) or IsoNim's `TestClock` and moves fake time.
 
 type
   ToastEntry = object
@@ -168,7 +175,6 @@ type
 
   ToastManager* = ref object
     queue: seq[ToastEntry]
-    clock: FakeClock
 
 proc newToastManager*(): ToastManager =
   ToastManager(queue: @[])
@@ -186,30 +192,34 @@ proc currentToastMessage*(mgr: ToastManager): string =
       return entry.message
   return ""
 
-proc scheduleDismiss(mgr: ToastManager; entryIdx: int; clock: FakeClock)
+proc durationMs(seconds: cdouble): int =
+  ## A toast duration (seconds, as `NSTimeInterval`) in the seam's whole
+  ## milliseconds; a negative duration dismisses at the next timer turn.
+  max(0, int(round(seconds * 1000.0)))
 
-proc showNextQueued(mgr: ToastManager; afterIdx: int; clock: FakeClock) =
+proc scheduleDismiss(mgr: ToastManager; entryIdx: int)
+
+proc showNextQueued(mgr: ToastManager; afterIdx: int) =
   ## Show the next queued (non-dismissed) toast after afterIdx and schedule its dismiss.
   for i in (afterIdx + 1)..<mgr.queue.len:
     if not mgr.queue[i].dismissed:
       setHidden(mgr.queue[i].view, false)
-      mgr.scheduleDismiss(i, clock)
+      mgr.scheduleDismiss(i)
       break
 
-proc scheduleDismiss(mgr: ToastManager; entryIdx: int; clock: FakeClock) =
+proc scheduleDismiss(mgr: ToastManager; entryIdx: int) =
   let dur = mgr.queue[entryIdx].duration
-  discard clock.schedule(dur, proc() =
+  discard scheduleAt(durationMs(dur), proc() =
     if entryIdx < mgr.queue.len and not mgr.queue[entryIdx].dismissed:
       mgr.queue[entryIdx].dismissed = true
       setHidden(mgr.queue[entryIdx].view, true)
-      mgr.showNextQueued(entryIdx, clock)
+      mgr.showNextQueued(entryIdx)
   )
 
-proc showToast*(mgr: ToastManager; message: string; duration: cdouble;
-                clock: FakeClock) =
-  ## Create a toast overlay, schedule auto-dismiss via FakeClock.
-  ## Only one toast is visible at a time; later toasts queue behind.
-  ## The dismiss timer for queued toasts starts only when they become visible.
+proc showToast*(mgr: ToastManager; message: string; duration: cdouble) =
+  ## Create a toast overlay and dismiss it `duration` seconds after it
+  ## becomes visible. Only one toast is visible at a time; later toasts
+  ## queue behind, and a queued toast's timer starts when it is shown.
   let view = allocInit("NSView")
   setWantsLayer(view)
 
@@ -225,9 +235,8 @@ proc showToast*(mgr: ToastManager; message: string; duration: cdouble;
   let entryIdx = mgr.queue.len
   mgr.queue.add(ToastEntry(view: view, message: message, duration: duration,
                             dismissed: false))
-  mgr.clock = clock
 
   # Only schedule dismiss for the immediately visible toast.
   # Queued toasts get their timer when they become visible.
   if isFirst:
-    mgr.scheduleDismiss(entryIdx, clock)
+    mgr.scheduleDismiss(entryIdx)

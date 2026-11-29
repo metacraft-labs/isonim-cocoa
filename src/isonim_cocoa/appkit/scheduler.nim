@@ -1,59 +1,78 @@
 ## Reactive scheduler — bridges IsoNim's reactive system to the AppKit main thread.
 ##
-## Provides `scheduleOnMainThread` and `scheduleBatch` which queue Nim
-## closures for execution. In production these would use dispatch_async
-## to the main queue; for testing we maintain a Nim-side queue drained
-## by `flushPendingCallbacks` (avoids C block syntax).
+## `scheduleOnMainThread` and `scheduleBatch` queue Nim closures; one drain
+## pass runs everything queued, in order, including what a callback queues
+## while the pass runs.
+##
+## The drain is armed on nim-everywhere's timer seam (`scheduleAt` with no
+## delay, `nim_everywhere/time`), the clock IsoNim's services use, so the
+## clock is injected rather than chosen here:
+##
+## - in an app, the timer is a dispatcher timer that `RunLoopPump`
+##   (`isonim_cocoa/run_loop_pump`) delivers from the main `CFRunLoop`, so
+##   the queue drains on the main thread at the next turn of the run loop;
+## - when IsoNim's own clock is installed (`isonim/core/nondet`'s `install`,
+##   a `TestClock` under `withTestClock`), the seam forwards to it;
+## - under a `FakeAsyncContext` (`nim_everywhere/fake_time`) the drain runs
+##   when the test moves fake time (`advance(0)` / `runPending()`).
+##
+## `flushPendingCallbacks` drains at once, whatever the clock, and disarms
+## the timer.
+##
+## https://developer.apple.com/documentation/corefoundation/cfrunloop
 
 import std/deques
-import isonim_cocoa/testing/fake_clock
+import nim_everywhere/time
 
 # ---------------------------------------------------------------------------
 # Pending callback queue
 # ---------------------------------------------------------------------------
 
 var pendingCallbacks: Deque[proc()]
-var activeClock: FakeClock = nil
+var drainTimer: TimerHandle = nil
+  ## The armed drain, or nil when none is armed. At most one is armed: the
+  ## first callback queued after a drain arms it, later ones join the queue.
 
-proc setActiveClock*(clock: FakeClock) =
-  ## When set, `scheduleOnMainThread` delegates to the FakeClock
-  ## (scheduling at current time + 0 delay) instead of the real queue.
-  activeClock = clock
-
-proc clearActiveClock*() =
-  activeClock = nil
-
-proc scheduleOnMainThread*(callback: proc()) =
-  ## Queue a callback for execution on the main thread.
-  ## When a FakeClock is active, schedules via the clock (fires on next advance).
-  ## Otherwise, adds to the pending queue drained by `flushPendingCallbacks`.
-  if activeClock != nil:
-    discard activeClock.schedule(0.0, callback)
-  else:
-    pendingCallbacks.addLast(callback)
-
-proc scheduleBatch*(updates: seq[proc()]) =
-  ## Queue multiple updates as a single batch. All run in one drain pass.
-  if activeClock != nil:
-    for u in updates:
-      discard activeClock.schedule(0.0, u)
-  else:
-    for u in updates:
-      pendingCallbacks.addLast(u)
+proc disarmDrain() =
+  if drainTimer != nil:
+    cancelTimer(drainTimer)
+    drainTimer = nil
 
 proc flushPendingCallbacks*() =
   ## Drain and execute all queued callbacks. Safe to call from tests.
-  ## Processes callbacks that were queued at the time of the call;
-  ## callbacks added during execution are processed in the same pass.
+  ## Callbacks added during execution are processed in the same pass.
+  disarmDrain()
   while pendingCallbacks.len > 0:
     let cb = pendingCallbacks.popFirst()
     cb()
+  # A callback that queued another armed a drain the loop already served.
+  disarmDrain()
+
+proc armDrain() =
+  if drainTimer == nil:
+    # The timer fires only while it is still the armed one: every path that
+    # replaces or clears `drainTimer` cancels it first.
+    drainTimer = scheduleAt(0, proc() =
+      drainTimer = nil
+      flushPendingCallbacks())
+
+proc scheduleOnMainThread*(callback: proc()) =
+  ## Queue a callback for execution on the main thread, at the next drain.
+  pendingCallbacks.addLast(callback)
+  armDrain()
+
+proc scheduleBatch*(updates: seq[proc()]) =
+  ## Queue multiple updates as a single batch. All run in one drain pass.
+  for u in updates:
+    pendingCallbacks.addLast(u)
+  if updates.len > 0:
+    armDrain()
 
 proc pendingCallbackCount*(): int =
   ## Number of callbacks waiting in the queue.
   pendingCallbacks.len
 
 proc resetScheduler*() =
-  ## Clear the queue and detach any FakeClock (for test isolation).
+  ## Clear the queue and disarm its drain (for test isolation).
   pendingCallbacks.clear()
-  activeClock = nil
+  disarmDrain()
