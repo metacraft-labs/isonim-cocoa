@@ -39,9 +39,67 @@ void nim_wkwebview_load_url(id webView, id urlString) {
     }
 }
 
-void nim_wkwebview_eval_js(id webView, id jsCode) {
+/* Called once per evaluation with exactly one of `result` and `error`
+ * non-NULL (UTF-8, valid only during the call). */
+typedef void (*nim_js_eval_done)(void *ctx, const char *result,
+                                 const char *error);
+
+/* The text form of a value `evaluateJavaScript:` hands back. WebKit maps
+ * the script's completion value to NSNumber (numbers and booleans),
+ * NSString, NSDate, NSNull, NSArray or NSDictionary, and to nil when the
+ * value is undefined or cannot be represented
+ * (https://developer.apple.com/documentation/webkit/wkwebview/evaluatejavascript(_:completionhandler:)).
+ * Strings are returned as they are, numbers in their shortest decimal form
+ * (`stringValue`: 1 + 2 -> "3", true -> "1"), NSNull as "null", undefined
+ * as "", arrays and dictionaries as JSON, anything else by `description`. */
+static NSString *nim_js_result_text(id result) {
+    if (result == nil) return @"";
+    if ([result isKindOfClass:[NSString class]]) return (NSString *)result;
+    if ([result isKindOfClass:[NSNumber class]])
+        return [(NSNumber *)result stringValue];
+    if ([result isKindOfClass:[NSNull class]]) return @"null";
+    if ([NSJSONSerialization isValidJSONObject:result]) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:result
+                                                       options:0
+                                                         error:NULL];
+        if (json != nil) {
+            NSString *text = [[NSString alloc] initWithData:json
+                                                   encoding:NSUTF8StringEncoding];
+            if (text != nil) return [text autorelease];
+        }
+    }
+    return [result description];
+}
+
+/* Evaluate `jsCode` and, when `done` is not NULL, call it with the result
+ * or the error once WebKit reports completion. WebKit calls the completion
+ * handler on the main thread, after the script ran in the web content
+ * process, so `done` runs from the main run loop, never during this call.
+ * The block captures only the two C values; WebKit copies it. */
+void nim_wkwebview_eval_js(id webView, id jsCode, nim_js_eval_done done,
+                           void *ctx) {
     WKWebView *wv = (WKWebView *)webView;
-    [wv evaluateJavaScript:(NSString *)jsCode completionHandler:nil];
+    if (done == NULL) {
+        [wv evaluateJavaScript:(NSString *)jsCode completionHandler:nil];
+        return;
+    }
+    [wv evaluateJavaScript:(NSString *)jsCode
+         completionHandler:^(id result, NSError *error) {
+        @autoreleasepool {
+            if (error != nil) {
+                NSString *message = [error localizedDescription];
+                if ([message length] == 0) {
+                    message = [NSString stringWithFormat:
+                        @"JavaScript evaluation failed (%@ %ld)",
+                        [error domain], (long)[error code]];
+                }
+                done(ctx, NULL, [message UTF8String]);
+            } else {
+                const char *text = [nim_js_result_text(result) UTF8String];
+                done(ctx, text != NULL ? text : "", NULL);
+            }
+        }
+    }];
 }
 
 /* ---- AVPlayer ---- */

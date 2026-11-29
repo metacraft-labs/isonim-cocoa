@@ -82,24 +82,68 @@ suite "WKWebView - JS evaluation":
   setup:
     resetTree()
 
-  test "evaluateJavaScript is callable":
+  # WebKit delivers the outcome of `evaluateJavaScript:` only through its
+  # completion handler, on the main thread, so each case turns the main run
+  # loop until the callback has run, for at most 5 s. The page is loaded
+  # first; a script evaluated before then still runs once it has loaded.
+  proc evalAndWait(wv: Id; js: string): tuple[fired: bool; result, error: string;
+                                              calls: int] =
+    var r: tuple[fired: bool; result, error: string; calls: int]
+    webViewEvalJS(wv, js, proc(result: string; error: string) =
+      r.fired = true
+      inc r.calls
+      r.result = result
+      r.error = error
+    )
+    # Not during the call: the handler runs from the run loop.
+    check not r.fired
+    discard runMainLoopFor(5.0, proc(): bool = r.fired)
+    # Exactly once: turn the loop a little longer and count again.
+    discard runMainLoopFor(0.1)
+    r
+
+  test "evaluateJavaScript calls back with the result":
     let wv = newWKWebView(300, 300)
     webViewLoadHTML(wv, "<html><body>test</body></html>")
-    pumpRunLoop(100)
-    # Call evaluateJavaScript — result comes back via async callback.
-    # In headless mode, the callback may not fire if the web process
-    # isn't fully running, but the API call must not crash.
-    var callbackFired = false
-    webViewEvalJS(wv, "1 + 1", proc(result: string) =
-      callbackFired = true
-    )
-    pumpRunLoop(100)
-    # The callback may or may not fire headlessly. What matters is:
-    # 1. The API call didn't crash
-    # 2. The web view is still valid
-    check not wv.isNil
-    # If the callback did fire, that's even better
-    # (but we don't require it for headless testing)
+    let r = evalAndWait(wv, "1 + 2")
+    check r.fired
+    check r.calls == 1
+    check r.result == "3"
+    check r.error == ""
+    release(wv)
+
+  test "evaluateJavaScript returns strings, null and JSON as text":
+    let wv = newWKWebView(300, 300)
+    webViewLoadHTML(wv, "<html><body>test</body></html>")
+    let s = evalAndWait(wv, "'a' + 'b'")
+    check s.result == "ab"
+    check s.error == ""
+    let n = evalAndWait(wv, "null")
+    check n.result == "null"
+    check n.error == ""
+    let a = evalAndWait(wv, "[1, 'x']")
+    check a.result == """[1,"x"]"""
+    check a.error == ""
+    let t = evalAndWait(wv, "document.body.textContent")
+    check t.result == "test"
+    release(wv)
+
+  test "evaluateJavaScript reports a thrown error":
+    let wv = newWKWebView(300, 300)
+    webViewLoadHTML(wv, "<html><body>test</body></html>")
+    let r = evalAndWait(wv, "throw new Error('boom')")
+    check r.fired
+    check r.calls == 1
+    check r.result == ""
+    check r.error.len > 0
+    release(wv)
+
+  test "evaluateJavaScript without a callback still runs the script":
+    let wv = newWKWebView(300, 300)
+    webViewLoadHTML(wv, "<html><body>test</body></html>")
+    webViewEvalJS(wv, "document.title = 'set without callback'")
+    let r = evalAndWait(wv, "document.title")
+    check r.result == "set without callback"
     release(wv)
 
 # ===========================================================================

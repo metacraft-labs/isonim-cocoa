@@ -20,6 +20,7 @@ suite "NSScrollView - properties":
   test "create NSScrollView and set documentView":
     let scroll = newNSScrollView()
     check not scroll.isNil
+    setFrame(scroll, 0, 0, 200, 100)
 
     # Create a larger document view
     let docView = allocInit("NSView")
@@ -27,11 +28,12 @@ suite "NSScrollView - properties":
     setFrame(docView, 0, 0, 800, 600)
     setDocumentView(scroll, docView)
 
-    # Read content size — scroll view has a content area
+    # The content area is the scroll view's own 200 x 100 frame: it has no
+    # border and no scroller (none was asked for), so nothing takes room
+    # from it whatever the system's scroller style.
     let (w, h) = contentSize(scroll)
-    # Content size should be non-negative (exact value depends on scroller visibility)
-    check w >= 0.0
-    check h >= 0.0
+    check w == 200.0
+    check h == 100.0
 
     release(scroll)
 
@@ -43,9 +45,10 @@ suite "NSScrollView - properties":
     setDocumentView(scroll, docView)
 
     let rect = documentVisibleRect(scroll)
-    # Visible rect dimensions should be positive
-    check rect.size.width >= 0.0
-    check rect.size.height >= 0.0
+    # The visible part of the 800 x 600 document is the 200 x 100 content
+    # area (no border, no scrollers).
+    check rect.size.width == 200.0
+    check rect.size.height == 100.0
     release(scroll)
 
   test "hasVerticalScroller flag":

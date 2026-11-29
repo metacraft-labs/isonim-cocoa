@@ -17,7 +17,9 @@ import isonim_cocoa/appkit/views
 proc nim_create_wkwebview(width, height: cint): Id {.importc, cdecl.}
 proc nim_wkwebview_load_html(webView, htmlString, baseURLString: Id) {.importc, cdecl.}
 proc nim_wkwebview_load_url(webView, urlString: Id) {.importc, cdecl.}
-proc nim_wkwebview_eval_js(webView, jsCode: Id) {.importc, cdecl.}
+type JsEvalDone = proc(ctx: pointer; result, error: cstring) {.cdecl.}
+proc nim_wkwebview_eval_js(webView, jsCode: Id; done: JsEvalDone;
+                           ctx: pointer) {.importc, cdecl.}
 proc nim_avplayer_rate(player: Id): cfloat {.importc, cdecl.}
 proc nim_create_mkmapview(): Id {.importc, cdecl.}
 proc nim_mapview_set_center(mapView: Id; lat, lon: cdouble) {.importc, cdecl.}
@@ -73,12 +75,49 @@ proc webViewReload*(wv: Id) =
   ## Reload the current page in the WKWebView.
   discard msgSend(wv, sel("reload"))
 
-proc webViewEvalJS*(wv: Id; jsCode: string; callback: proc(result: string) = nil) =
-  ## Evaluate JavaScript in the WKWebView. The callback parameter is
-  ## reserved for future use (ObjC block bridging needed for async result).
-  ## Currently fires the eval without a completion handler.
+type
+  JsEvalCallback* = proc(result: string; error: string)
+    ## Receives the outcome of `webViewEvalJS`: on success `error` is empty
+    ## and `result` is the script's completion value as text (see
+    ## `webViewEvalJS`); on failure `result` is empty and `error` describes
+    ## it (a thrown exception, a syntax error, an unsupported result type).
+
+  JsEvalContext = ref object
+    callback: JsEvalCallback
+
+proc jsEvalDone(ctx: pointer; result, error: cstring) {.cdecl.} =
+  # Runs from WebKit's completion handler on the main thread. `ctx` holds
+  # the reference `webViewEvalJS` took on the context; it is dropped here,
+  # since WebKit calls a completion handler exactly once. An exception must
+  # not unwind through the Objective-C block that called us, so a
+  # callback's error is reported and stopped here.
+  let c = cast[JsEvalContext](ctx)
+  try:
+    c.callback(if result.isNil: "" else: $result,
+               if error.isNil: "" else: $error)
+  except CatchableError as e:
+    stderr.writeLine("webViewEvalJS callback raised " & $e.name & ": " &
+                     e.msg)
+  finally:
+    GC_unref(c)
+
+proc webViewEvalJS*(wv: Id; jsCode: string; callback: JsEvalCallback = nil) =
+  ## Evaluate JavaScript in the WKWebView's current page. When `callback`
+  ## is given it is called once, from the main run loop after the script
+  ## ran (never during this call), with the completion value as text:
+  ## strings as they are, numbers in shortest decimal form (`1 + 2` gives
+  ## "3"; booleans give "1" / "0"), `null` as "null", `undefined` as "",
+  ## arrays and objects as JSON. A failing script calls it with an empty
+  ## result and the error message.
+  ## https://developer.apple.com/documentation/webkit/wkwebview/evaluatejavascript(_:completionhandler:)
   let nsCode = toNSString(jsCode)
-  nim_wkwebview_eval_js(wv, nsCode)
+  if callback == nil:
+    nim_wkwebview_eval_js(wv, nsCode, nil, nil)
+  else:
+    let ctx = JsEvalContext(callback: callback)
+    # Kept alive until `jsEvalDone` runs: WebKit holds only the raw pointer.
+    GC_ref(ctx)
+    nim_wkwebview_eval_js(wv, nsCode, jsEvalDone, cast[pointer](ctx))
   release(nsCode)
 
 # ===========================================================================

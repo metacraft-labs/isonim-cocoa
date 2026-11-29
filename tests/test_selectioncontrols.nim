@@ -57,11 +57,11 @@ suite "NSSlider - value and range":
   test "min/max enforcement - value clamped":
     let sl = newNSSlider(0.0, 100.0, 50.0)
     setSliderValue(sl, 200.0)
-    # NSSlider clamps to max
-    check sliderValue(sl) <= 100.0
+    # NSSlider clamps to max: exactly the maximum, not merely below it
+    check sliderValue(sl) == 100.0
     setSliderValue(sl, -50.0)
-    # NSSlider clamps to min
-    check sliderValue(sl) >= 0.0
+    # NSSlider clamps to min: exactly the minimum
+    check sliderValue(sl) == 0.0
     release(sl)
 
   test "min/max getters":
