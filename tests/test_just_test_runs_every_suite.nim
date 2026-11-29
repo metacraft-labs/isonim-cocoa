@@ -49,7 +49,8 @@ const
                  "tests/test_uikit_renderer.nim",
                  "tests/test_uikit_loading_boundary_conformance.nim",
                  "tests/test_run_loop_pump.nim",
-                 "tests/test_ios_task_entry.nim"]
+                 "tests/test_ios_task_entry.nim",
+                 "tests/test_ios_settings_entry.nim"]
     ## Suites run by `just test-all` instead of `just test`.  Keep this list
     ## short and say why a suite is on it:
     ## - cross renderer and scenario snapshots (`test-cross`,
@@ -58,8 +59,8 @@ const
     ##   run loop the way the iOS app does (`test_run_loop_pump`), so they
     ##   run on the iOS simulator, which `just test`'s hosts (the CI legs)
     ##   lack;
-    ##   the iOS task app entry also needs the isonim-examples and
-    ##   isonim-render-serve siblings.
+    ##   the iOS task and settings app entries also need the
+    ##   isonim-examples and isonim-render-serve siblings.
   IosSimRunner = "scripts/test-ios-sim.sh"
     ## Runs every `tests/test_*.nim` it is given, on the iOS simulator.
 

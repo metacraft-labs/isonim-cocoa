@@ -153,9 +153,10 @@ test-scenarios:
 # operations checked against UIKit's own `subviews`, IsoNim's loading
 # boundary conformance suite over the UIKit `Loading`, the main run-loop
 # pump the iOS entries turn Nim's event loop with (`test_run_loop_pump`),
-# and the task app entry the iOS app's Nim-driven targets link
-# (`test_ios_task_entry`, which also needs the `../isonim-examples` and
-# `../isonim-render-serve` siblings, as `build-nim-ios-task.sh` does). They
+# and the task and settings app entries the iOS app's Nim-driven targets
+# link (`test_ios_task_entry`, `test_ios_settings_entry`, which also need
+# the `../isonim-examples` and `../isonim-render-serve` siblings, as the
+# `build-nim-ios-*.sh` scripts do). They
 # import UIKit or run as the iOS app does, so they are built for the
 # simulator: `scripts/test-ios-sim.sh` cross-compiles each
 # as an iOS simulator executable with Xcode's clang and runs it with
@@ -164,7 +165,7 @@ test-scenarios:
 # name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
 # fails the recipe. Runs inside or outside the dev shell.
 test-ios-sim:
-    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim
+    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim
 
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
