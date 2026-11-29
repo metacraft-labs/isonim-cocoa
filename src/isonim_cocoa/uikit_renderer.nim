@@ -52,6 +52,7 @@ type
     fontSize: float        # last set font-size (0 = not set)
     explicitWidth: bool    # true once a non-zero width style is pushed
     explicitHeight: bool   # true once a non-zero height style is pushed
+    explicitMinWidth: bool # true once the leaf pushes its own min-width
     intrinsicWidth: float  # last text-measured width (0 = none)
     intrinsicHeight: float # last text-measured height (0 = none)
 
@@ -167,7 +168,9 @@ proc refreshTextIntrinsicSize*(r: UIKitRenderer; elem: UIKitElement) =
   ## settings demo.
   ##
   ## We push `min-width` / `min-height` (rather than fixed `width` /
-  ## `height`) so user-supplied explicit sizes still win. Cross-axis
+  ## `height`) so user-supplied explicit sizes still win, and a leaf that
+  ## sets its own `min-width` (`0` lets a label narrower than its text,
+  ## which UIKit then truncates) keeps it. Cross-axis
   ## stretch (Yoga's default `align-items: stretch`) keeps labels
   ## filling their parent column horizontally even when the measured
   ## width is small.
@@ -187,10 +190,27 @@ proc refreshTextIntrinsicSize*(r: UIKitRenderer; elem: UIKitElement) =
   inf.intrinsicWidth = w
   inf.intrinsicHeight = h
   let handle = cast[int64](cast[pointer](elem))
-  if not inf.explicitWidth and w > 0:
+  if not inf.explicitWidth and not inf.explicitMinWidth and w > 0:
     r.engine.setLayoutStyle(handle, "min-width", $w)
   if not inf.explicitHeight and h > 0:
     r.engine.setLayoutStyle(handle, "min-height", $h)
+
+proc reserveControlFittingSize(r: UIKitRenderer; elem: UIKitElement) =
+  ## Give a control that sizes itself (`UISwitch`) exactly the size UIKit
+  ## draws it at, as fixed `width` / `height` that never shrinks. Such a
+  ## control ignores the width and height of the frame it is given, so a
+  ## layout that reserved less would let it run past its row; the size
+  ## differs between iOS releases (51 x 31 pt before iOS 26, 63 x 28 pt in
+  ## iOS 26), so it is asked of UIKit (`sizeThatFits:`) rather than written
+  ## down. A leaf that sets `width` / `height` afterwards overrides it.
+  if r.engine == nil: return
+  let size = uiViewSizeThatFits(Id(elem), 0, 0)
+  let handle = cast[int64](cast[pointer](elem))
+  if size.width > 0:
+    r.engine.setLayoutStyle(handle, "width", $float(size.width))
+  if size.height > 0:
+    r.engine.setLayoutStyle(handle, "height", $float(size.height))
+  r.engine.setLayoutStyle(handle, "flex-shrink", "0")
 
 # ===========================================================================
 # Style application
@@ -317,6 +337,8 @@ proc createElement*(r: UIKitRenderer; tag: string): UIKitElement =
   # Register in layout engine if present
   if r.engine != nil:
     discard r.engine.registerNode(cast[int64](cast[pointer](result)))
+    if tag == "switch":
+      r.reserveControlFittingSize(result)
 
 proc createTextNode*(r: UIKitRenderer; text: string): UIKitElement =
   result = UIKitElement(uiLabelNew(text))
@@ -522,6 +544,8 @@ proc setStyle*(r: UIKitRenderer; node: UIKitElement; prop, value: string) =
       if parseDimensionFast(value) > 0: inf.explicitWidth = true
     of "height":
       if parseDimensionFast(value) > 0: inf.explicitHeight = true
+    of "min-width":
+      inf.explicitMinWidth = true
     of "font-size", "font-weight":
       # The new font may have changed the text's natural size; remeasure.
       r.refreshTextIntrinsicSize(node)

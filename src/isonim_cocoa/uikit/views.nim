@@ -205,6 +205,26 @@ proc uiLabelSizeThatFits*(label: Id; maxWidth, maxHeight: cdouble): CGSize =
   `result` = fitted.size;
   """.}
 
+proc uiViewSizeThatFits*(view: Id; maxWidth, maxHeight: cdouble): CGSize =
+  ## The frame size `view` asks for within `maxWidth` x `maxHeight`, as
+  ## UIKit reports it (`sizeThatFits:`). A control such as `UISwitch`
+  ## answers with the one frame size it accepts, whatever it is offered,
+  ## so a layout must reserve exactly this much for it.
+  ## https://developer.apple.com/documentation/uikit/uiview/sizethatfits(_:)
+  ##
+  ## Not `intrinsicContentSize`: that is the size of the view's alignment
+  ## rectangle, which can be smaller than its frame (on iOS 26 a switch
+  ## reports 61 pt there and takes a 63-pt frame).
+  ##
+  ## A direct `objc_msgSend` cast: a `CGSize` (two doubles) is passed and
+  ## returned in floating-point registers on both arm64 and x86_64, so no
+  ## `_stret` variant is involved.
+  {.emit: """
+  CGSize bound = { (CGFloat)`maxWidth`, (CGFloat)`maxHeight` };
+  `result` = ((CGSize(*)(id, SEL, CGSize))objc_msgSend)(
+    (id)`view`, sel_registerName("sizeThatFits:"), bound);
+  """.}
+
 # ---------------------------------------------------------------------------
 # UITextField
 # ---------------------------------------------------------------------------

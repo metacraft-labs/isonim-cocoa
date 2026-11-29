@@ -15,6 +15,8 @@
 ## - a mount attaches the app shell to the host view in its safe area,
 ##   shows the store's three sample tasks and lays every row out, with the
 ##   summary bar as wide as the width it is given;
+## - each row's switch is given the size UIKit draws it at and ends before
+##   the row's label;
 ## - an action's answer reaches the views only when the app's event loop is
 ##   pumped, and the main run-loop pump the mount starts does pump it
 ##   (UIKit runs no Nim event loop, so without it a tap changes nothing),
@@ -116,6 +118,23 @@ suite "iOS task app entry":
       # As wide as the list above it.
       check summary.size.width == frameOf(leavesFor(m.vm).listNode).size.width
       unmountTaskApp(m)
+
+  test "a row's switch keeps the frame UIKit draws it at, before its label":
+    # A UISwitch draws at one size whatever frame it is given (51 x 31 pt
+    # before iOS 26, 63 x 28 pt since), so the layout must reserve that
+    # size or the switch runs into the row's label.
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom,
+                         pumpOnMainRunLoop = false)
+    for row in rows(m):
+      let sw = rowSwitch(row)
+      let drawn = uiViewSizeThatFits(Id(sw), 0, 0)
+      let f = frameOf(sw)
+      check f.size.width == drawn.width
+      check f.size.height == drawn.height
+      let label = frameOf(UIKitRenderer().nthChild(row, 1))
+      check f.origin.x + f.size.width <= label.origin.x
+    unmountTaskApp(m)
 
   test "an action's answer is shown once the app's event loop is pumped":
     let host = newHost()
