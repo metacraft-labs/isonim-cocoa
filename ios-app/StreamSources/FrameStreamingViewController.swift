@@ -44,34 +44,15 @@ final class FrameStreamingViewController: UIViewController {
     // is cheap to keep alive and skips per-frame autorelease bookkeeping.
     private var renderer: UIGraphicsImageRenderer?
 
+    // The safe-area insets the Nim app was mounted with; nil until it is.
+    private var mountedInsets: UIEdgeInsets?
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0xF8/255.0, green: 0xFA/255.0,
-                                       blue: 0xFC/255.0, alpha: 1)
-        // Hand the view to Nim. Which entry point we call depends on
-        // the `ISONIM_DEMO` env var the screenshot tool injects via
-        // `xcrun devicectl process launch --environment-variables`.
-        //
-        //   - `settings` → seeded SettingsVM demo
-        //   - anything else, or unset → the task app
-        //
-        // We stick to a single bundle id (Personal Team caps the dev
-        // account at 3 active provisioned apps) and route inside the
-        // VC instead of shipping three separate Stream variants.
-        view.layoutIfNeeded()
-        let bounds = view.bounds
-        let insets = view.safeAreaInsets
-        let ptr = Unmanaged.passUnretained(view).toOpaque()
-        let demo = ProcessInfo.processInfo.environment["ISONIM_DEMO"] ?? "task"
-        if demo == "settings" {
-            isonim_settings_start(ptr,
-                                  Double(bounds.width), Double(bounds.height),
-                                  Double(insets.top), Double(insets.bottom))
-        } else {
-            isonim_task_start(ptr,
-                              Double(bounds.width), Double(bounds.height),
-                              Double(insets.top), Double(insets.bottom))
-        }
+        // The demos' screen background (both paint #0F0F17), so the
+        // safe-area margins outside the Nim root match it.
+        view.backgroundColor = UIColor(red: 0x0F/255.0, green: 0x0F/255.0,
+                                       blue: 0x17/255.0, alpha: 1)
 
         // Keep the screen awake while the Stream app is foregrounded. iOS
         // would otherwise dim → lock → background the app, which both
@@ -84,18 +65,69 @@ final class FrameStreamingViewController: UIViewController {
         // session.
         UIApplication.shared.isIdleTimerDisabled = true
 
-        // Start the stream server *after* Nim has laid out subviews so the
-        // first frame the host sees is non-empty.
-        FrameStreamServer.shared.start(port: 8200)
+        // The Nim app is mounted from `viewDidLayoutSubviews`, not here:
+        // in `viewDidLoad` the view is not in a window yet, so its
+        // `safeAreaInsets` are still zero and the app would draw under the
+        // status bar and the Dynamic Island.
+        // https://developer.apple.com/documentation/uikit/uiview/safeareainsets
+    }
 
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.preferredFramesPerSecond = 60   // run at native, throttle in tick
-        link.add(to: .main, forMode: .common)
-        displayLink = link
+    /// Hand the view to Nim with its current bounds and safe-area insets.
+    /// Which entry point we call depends on the `ISONIM_DEMO` env var the
+    /// screenshot tool injects via `xcrun devicectl process launch
+    /// --environment-variables`:
+    ///
+    ///   - `settings` → seeded SettingsVM demo
+    ///   - anything else, or unset → the task app
+    ///
+    /// We stick to a single bundle id (Personal Team caps the dev account
+    /// at 3 active provisioned apps) and route inside the VC instead of
+    /// shipping separate Stream variants. Both entry points replace a
+    /// previous mount when called again.
+    private func mountNimApp() {
+        let bounds = view.bounds
+        let insets = view.safeAreaInsets
+        // Recorded first: the entries force a layout pass on the view,
+        // which re-enters `viewDidLayoutSubviews`; it must see the app as
+        // mounted already, or it would mount it again, recursively.
+        mountedInsets = insets
+        let ptr = Unmanaged.passUnretained(view).toOpaque()
+        let demo = ProcessInfo.processInfo.environment["ISONIM_DEMO"] ?? "task"
+        if demo == "settings" {
+            isonim_settings_start(ptr,
+                                  Double(bounds.width), Double(bounds.height),
+                                  Double(insets.top), Double(insets.bottom))
+        } else {
+            isonim_task_start(ptr,
+                              Double(bounds.width), Double(bounds.height),
+                              Double(insets.top), Double(insets.bottom))
+        }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        // The insets changed after the app was mounted (the status bar
+        // appeared or hid): mount it again in the new safe area. The
+        // entries take their metrics once, so this starts the demo over.
+        if let used = mountedInsets, used != view.safeAreaInsets,
+           view.window != nil {
+            mountNimApp()
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // The first layout in a window: bounds and safe-area insets are
+        // final, so mount the Nim app, then start streaming, so the first
+        // frame the host sees is the laid-out app.
+        if mountedInsets == nil, view.window != nil, view.bounds.size != .zero {
+            mountNimApp()
+            FrameStreamServer.shared.start(port: 8200)
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFramesPerSecond = 60   // run at native, throttle in tick
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
         // The first time the OS gives us a real bounds, lock the
         // readback dimensions. We never re-resize during a session — the
         // host launcher only knows how to decode F-packets with the
