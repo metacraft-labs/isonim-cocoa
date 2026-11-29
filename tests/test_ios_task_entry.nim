@@ -1,12 +1,13 @@
 ## Tests for the entry the iOS app's Nim-driven targets call: the task
 ## app's iOS composition root (`isonim-examples/task_app/main_ios.nim`),
-## which the Branded, NimNative and Stream schemes link as
-## `build/libtask_app_ios.a` and start with `isonim_task_start`.
+## which the Branded and NimNative schemes link as
+## `build/libtask_app_ios.a` (the Stream scheme in `libstream_nim_ios.a`)
+## and start with `isonim_task_start`.
 ##
 ## iOS only: built as an iOS simulator executable and run on a simulator
 ## device by `scripts/test-ios-sim.sh` (`just test-ios-sim`). The sibling
 ## paths it needs (isonim-examples, isonim-render-serve) are in
-## `test_ios_task_entry.nim.cfg`, the same ones `build-nim-ios-task.sh`
+## `test_ios_task_entry.nim.cfg`, the same ones `build-nim-ios-lib.sh`
 ## passes.
 ##
 ## What is checked, each by what UIKit holds:

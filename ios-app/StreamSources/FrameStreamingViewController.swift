@@ -1,13 +1,15 @@
 import UIKit
 
-// C-ABI entry points implemented in Nim. The Stream app links two
-// Nim libraries; only one of them is invoked per launch according to the
-// `ISONIM_DEMO` environment variable (default `task`).
+// C-ABI entry points implemented in Nim, all in one library,
+// libstream_nim_ios.a (`ios-app/stream_nim.nim`, built by
+// `build-nim-ios-stream.sh`), so the app holds one Nim runtime. Only one
+// demo is started per launch, chosen by the `ISONIM_DEMO` environment
+// variable (default `task`).
 //
-// - `isonim_task_start`     → libtask_app_ios.a (the task app's
-//                             ViewModel over a task store).
-// - `isonim_settings_start` → libsettings_app_ios.a (the SettingsVM
-//                             demo with the brief's catalog).
+// - `isonim_task_start`     → the task app (its ViewModel over a task
+//                             store).
+// - `isonim_settings_start` → the settings demo (the SettingsVM over the
+//                             demo catalog).
 @_silgen_name("isonim_task_start")
 private func isonim_task_start(_ rootView: UnsafeMutableRawPointer,
                                _ width: Double, _ height: Double,

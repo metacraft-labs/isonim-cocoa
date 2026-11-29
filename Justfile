@@ -348,9 +348,8 @@ deploy-both: deploy-native deploy-branded
 # over Bonjour as `_isonim-stream._tcp.`. The editor's pbIos launcher
 # (host side, work in progress) discovers and connects to it.
 #
-# Pipeline: build-nim-ios-task (libtask_app_ios.a) and
-# build-nim-ios-settings (libsettings_app_ios.a) → xcodegen → xcodebuild
-# Stream → devicectl install / launch.
+# Pipeline: build-nim-ios-stream (libstream_nim_ios.a, both demos in one
+# Nim library) → xcodegen → xcodebuild Stream → devicectl install / launch.
 
 # Stream-specific iPhone identifier (iPhone 14, "iPhone").
 # Override on the CLI: `just stream-device=DC8C... deploy-stream`.
@@ -358,31 +357,30 @@ stream-device := "688D4B24-9EDF-51E3-B343-F351DE814897"
 stream-bundle := "com.metacraft.isonim.cocoa.stream"
 stream-port := "8200"
 
-# M-EVP-14 Wave W-4: build the SettingsVM iOS static lib. The
-# Stream app's FrameStreamingViewController dispatches into
-# `isonim_settings_start` whenever the screenshot tool sets
-# `ISONIM_DEMO=settings`; without this recipe the Stream-app
-# install path silently ships a stale settings binary and the
-# in-editor capture continues to display the previous build's
-# tree (round-15 reviewer flagged the missing description tier as
-# the symptom — Wave U-5's source-side restoration was correct,
-# but `libsettings_app_ios.a` was last rebuilt before the commit
-# landed). Wraps the existing `build-nim-ios-settings.sh` script
-# so `deploy-stream` always relinks against the freshly built lib.
+# Build the Stream app's Nim library for a device: one library holding
+# both demos the Stream app's FrameStreamingViewController can start (the
+# task app, and the settings demo when launched with `ISONIM_DEMO=settings`),
+# so the app carries one Nim runtime. `build-stream` builds it before
+# xcodebuild so the app always links freshly built code.
+build-nim-ios-stream:
+    ./build-nim-ios-stream.sh device
+
+# The same library for the iOS Simulator.
+build-nim-sim-stream:
+    ./build-nim-ios-stream.sh sim
+
+# Build the settings demo's entry as a library by itself (no target links
+# it; the Stream library includes it).
 build-nim-ios-settings:
     ./build-nim-ios-settings.sh device
 
-# M-EVP-14 Wave W-4 sibling: build the TaskAppVM iOS static lib.
+# Build the task app's library for a device (what `build-nim-ios` builds).
 build-nim-ios-task:
     ./build-nim-ios-task.sh device
 
 # Build the Stream variant for device (ARM64, signed). Mirrors
 # `deploy-branded`'s prelude: Nim → C → static lib → xcodebuild.
-#
-# Builds both Nim libraries the Stream app's view controller may
-# dispatch into (task, settings) before xcodebuild so the linker always
-# sees up-to-date object code.
-build-stream: build-nim-ios-task build-nim-ios-settings xcode-generate
+build-stream: build-nim-ios-stream xcode-generate
     #!/usr/bin/env bash
     set -euo pipefail
     /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \

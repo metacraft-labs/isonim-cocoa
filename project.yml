@@ -82,9 +82,10 @@ targets:
 
   # Stream variant: the Nim task app (or the settings demo) plus a TCP
   # F-packet listener on port 8200 for the editor's pbIos launcher to dial
-  # into. Links `libtask_app_ios.a` and `libsettings_app_ios.a`; the Swift
-  # VC dispatches by the `ISONIM_DEMO` env var (default `task`), so a
-  # single bundle id keeps us under the 3-app Personal Team limit.
+  # into. Links `libstream_nim_ios.a` (`build-nim-ios-stream.sh`), one Nim
+  # library holding both demos' entries, so the app has one Nim runtime;
+  # the Swift VC dispatches by the `ISONIM_DEMO` env var (default `task`),
+  # so a single bundle id keeps us under the 3-app Personal Team limit.
   IsoNim-Stream:
     type: application
     platform: iOS
@@ -97,7 +98,7 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: THEME_STREAM
         PRODUCT_NAME: "IsoNim Stream"
         PRODUCT_MODULE_NAME: IsoNimCocoa_iOS_Stream
-        OTHER_LDFLAGS: ["-ltask_app_ios", "-lsettings_app_ios", "-lobjc", "-lc++"]
+        OTHER_LDFLAGS: ["-lstream_nim_ios", "-lobjc", "-lc++"]
         LIBRARY_SEARCH_PATHS: ["$(PROJECT_DIR)/build"]
     dependencies: []
 

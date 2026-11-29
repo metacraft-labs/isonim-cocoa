@@ -1,13 +1,13 @@
 ## Tests for the settings app's iOS entry
 ## (`isonim-examples/settings_app/main_ios_entry.nim`), which the Stream
-## scheme links and starts with `isonim_settings_start` when it is launched
-## with `ISONIM_DEMO=settings`.
+## scheme links (in `libstream_nim_ios.a`) and starts with
+## `isonim_settings_start` when it is launched with `ISONIM_DEMO=settings`.
 ##
 ## iOS only: built as an iOS simulator executable and run on a simulator
 ## device by `scripts/test-ios-sim.sh` (`just test-ios-sim`). The sibling
 ## paths it needs (isonim-examples, isonim-render-serve) are in
 ## `test_ios_settings_entry.nim.cfg`, the same ones
-## `build-nim-ios-settings.sh` passes.
+## `build-nim-ios-lib.sh` passes.
 ##
 ## What is checked, each by what UIKit holds:
 ##

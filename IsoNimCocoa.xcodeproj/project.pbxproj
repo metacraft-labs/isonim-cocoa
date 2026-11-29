@@ -491,8 +491,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-ltask_app_ios",
-					"-lsettings_app_ios",
+					"-lstream_nim_ios",
 					"-lobjc",
 					"-lc++",
 				);
@@ -613,8 +612,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-ltask_app_ios",
-					"-lsettings_app_ios",
+					"-lstream_nim_ios",
 					"-lobjc",
 					"-lc++",
 				);
