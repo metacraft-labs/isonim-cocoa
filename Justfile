@@ -87,6 +87,14 @@ test-loading:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_loading tests/test_loading.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_loading_boundary_conformance tests/test_loading_boundary_conformance.nim
 
+# Check that no source or test uses IsoNim's retired resource, suspense or
+# transition APIs, and that no IsoNim code keeps hand-written async state
+# (generation counters, pending signals, loading phase enums) that the async
+# primitive replaces. It reads the checkout's Nim files and imports only the
+# standard library, so it needs neither AppKit nor the isonim sibling.
+test-no-legacy-apis:
+    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
+
 # Run cross-renderer tests (requires isonim core as sibling)
 test-cross:
     nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
@@ -96,7 +104,7 @@ test-scenarios:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
 # Run all headless Nim tests
-test: test-objc test-views test-renderer test-infra test-loading
+test: test-objc test-views test-renderer test-infra test-loading test-no-legacy-apis
 
 # Run all tests including cross-renderer and scenarios
 test-all: test test-cross test-scenarios

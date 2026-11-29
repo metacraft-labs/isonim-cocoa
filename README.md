@@ -101,8 +101,9 @@ surface (ObjC runtime, AppKit view wrappers, the `RendererBackend`
 impl, snapshots, fake clocks):
 
 ```bash
-just test                 # headless: ObjC runtime + views + renderer + infra + loading
+just test                 # headless: ObjC runtime + views + renderer + infra + loading + retired-API gate
 just test-loading         # the Loading boundary, and IsoNim's conformance suite for it
+just test-no-legacy-apis  # no retired resource/suspense/transition API, no hand-written async state
 just test-cross           # cross-renderer compatibility with isonim core
 just test-scenarios       # branded scenario snapshots
 just test-all             # everything above
