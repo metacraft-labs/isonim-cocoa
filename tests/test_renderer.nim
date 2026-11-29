@@ -4,6 +4,7 @@ import unittest
 import std/strutils
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/appkit/views
+import isonim_cocoa/appkit/autolayout
 import isonim_cocoa/renderer
 
 suite "CocoaRenderer - Element Creation":
@@ -323,6 +324,202 @@ suite "CocoaRenderer - Moving Attached Children":
     r.insertBefore(split, right, left)
     check r.logicalOrder(split) == ptrs(right, left, middle)
     check appKitOrder(split) == ptrs(right, left, middle)
+
+proc arrangedOrder(stack: CocoaElement): seq[pointer] =
+  ## The children of `stack` in its `arrangedSubviews` order.
+  for i in 0 ..< arrangedSubviewCount(Id(stack)):
+    result.add pointer(arrangedSubviewAt(Id(stack), i))
+
+proc listOf(r: CocoaRenderer; n: int): tuple[list: CocoaElement;
+                                             items: seq[CocoaElement]] =
+  ## A `ul` with `n` `li` children, each 30 px tall through a `height`
+  ## style (an Auto Layout constraint, which a native list honours).
+  result.list = r.createElement("ul")
+  for i in 0 ..< n:
+    let item = r.createElement("li")
+    r.setStyle(item, "height", "30")
+    r.appendChild(result.list, item)
+    result.items.add item
+
+suite "CocoaRenderer - List Children, Native Layout":
+  # A list (`ul` / `ol`, an NSStackView) arranges its children when no one
+  # else lays them out: they are arranged subviews, in logical order, and
+  # the stack's layout pass gives each its own place.
+  setup:
+    resetTree()
+
+  test "appendChild arranges the children in order":
+    let r = CocoaRenderer()
+    let list = r.createElement("ul")
+    let a = r.createElement("li")
+    let b = r.createElement("li")
+    let c = r.createElement("li")
+    r.appendChild(list, a)
+    r.appendChild(list, b)
+    r.appendChild(list, c)
+    check arrangedOrder(list) == ptrs(a, b, c)
+    check appKitOrder(list) == ptrs(a, b, c)
+
+  test "insertBefore arranges the child at the reference's index":
+    let r = CocoaRenderer()
+    let list = r.createElement("ol")
+    let a = r.createElement("li")
+    let b = r.createElement("li")
+    let front = r.createElement("li")
+    let middle = r.createElement("li")
+    let last = r.createElement("li")
+    r.appendChild(list, a)
+    r.appendChild(list, b)
+    r.insertBefore(list, middle, b)
+    r.insertBefore(list, front, a)
+    r.insertBefore(list, last, CocoaElement(Id(nil)))
+    check r.logicalOrder(list) == ptrs(front, a, middle, b, last)
+    check arrangedOrder(list) == ptrs(front, a, middle, b, last)
+    check appKitOrder(list) == ptrs(front, a, middle, b, last)
+
+  test "moving a child within the list re-arranges it":
+    let r = CocoaRenderer()
+    let (list, items) = r.listOf(3)
+    r.insertBefore(list, items[2], items[0])
+    check arrangedOrder(list) == ptrs(items[2], items[0], items[1])
+    r.appendChild(list, items[2])
+    check arrangedOrder(list) == ptrs(items[0], items[1], items[2])
+    r.insertBefore(list, items[0], items[0])
+    check arrangedOrder(list) == ptrs(items[0], items[1], items[2])
+    check appKitOrder(list) == ptrs(items[0], items[1], items[2])
+
+  test "removeChild and moving out of the list un-arrange the child":
+    let r = CocoaRenderer()
+    let list = r.createElement("ul")
+    let a = r.createElement("li")
+    let b = r.createElement("li")
+    let c = r.createElement("li")
+    r.appendChild(list, a)
+    r.appendChild(list, b)
+    r.appendChild(list, c)
+    r.removeChild(list, b)
+    check arrangedOrder(list) == ptrs(a, c)
+    check subviewCount(Id(list)) == 2
+    # The stack switched the arranged view's autoresizing translation off;
+    # outside the stack it has no constraints, so it must be back on.
+    check translatesAutoresizingMask(Id(b))
+    let other = r.createElement("div")
+    r.appendChild(other, a)
+    check arrangedOrder(list) == ptrs(c)
+    check translatesAutoresizingMask(Id(a))
+    check appKitOrder(other) == ptrs(a)
+
+  test "the stack lays its children out one below the other":
+    let r = CocoaRenderer()
+    let (list, items) = r.listOf(3)
+    r.setStyle(list, "gap", "10")
+    setFrame(Id(list), 0, 0, 200, 300)
+    layoutSubtreeIfNeeded(Id(list))
+    var ys: seq[float] = @[]
+    for i, item in items:
+      let f = frame(Id(item))
+      checkpoint "item " & $i & ": y=" & $f.origin.y & " h=" & $f.size.height
+      check float(f.size.height) == 30.0
+      ys.add float(f.origin.y)
+    # NSStackView is flipped or not depending on the OS release, so only
+    # the spacing is asserted: consecutive children are a height plus the
+    # gap apart, all in the same direction.
+    let step = ys[1] - ys[0]
+    check abs(step) == 40.0
+    check ys[2] - ys[1] == step
+
+suite "CocoaRenderer - List Children, External Layout":
+  # A caller that sets frames itself declares its subtree externally laid
+  # out; lists in it then leave their children as plain subviews, so a
+  # layout pass keeps the frames the caller set.
+  setup:
+    resetTree()
+
+  test "marking a subtree un-arranges its lists and keeps their children":
+    let r = CocoaRenderer()
+    let root = r.createElement("div")
+    let (list, items) = r.listOf(3)
+    r.appendChild(root, list)
+    check arrangedSubviewCount(Id(list)) == 3
+    r.setExternallyLaidOut(root)
+    check r.isExternallyLaidOut(root)
+    check r.isExternallyLaidOut(list)
+    check r.isExternallyLaidOut(items[1])
+    check arrangedSubviewCount(Id(list)) == 0
+    check appKitOrder(list) == ptrs(items[0], items[1], items[2])
+    check r.logicalOrder(list) == ptrs(items[0], items[1], items[2])
+
+  test "hand-set frames survive a layout pass":
+    let r = CocoaRenderer()
+    let root = r.createElement("div")
+    let list = r.createElement("ul")
+    r.appendChild(root, list)
+    var items: seq[CocoaElement] = @[]
+    for i in 0 ..< 3:
+      let item = r.createElement("li")
+      r.appendChild(list, item)
+      items.add item
+    r.setExternallyLaidOut(root)
+    setFrame(Id(root), 0, 0, 400, 300)
+    setFrame(Id(list), 0, 0, 400, 300)
+    for i, item in items:
+      setFrame(Id(item), 4, cdouble(252 - i * 58), 392, 48)
+    layoutSubtreeIfNeeded(Id(root))
+    for i, item in items:
+      let f = frame(Id(item))
+      checkpoint "item " & $i & ": y=" & $f.origin.y & " h=" & $f.size.height
+      check float(f.origin.x) == 4.0
+      check float(f.origin.y) == float(252 - i * 58)
+      check float(f.size.width) == 392.0
+      check float(f.size.height) == 48.0
+
+  test "children attached later inherit the mode and are not arranged":
+    let r = CocoaRenderer()
+    let root = r.createElement("div")
+    let list = r.createElement("ul")
+    r.appendChild(root, list)
+    r.setExternallyLaidOut(root)
+    # A row built off-tree (as a keyed list builds it), then attached.
+    let row = r.createElement("li")
+    let inner = r.createElement("ul")
+    let cell = r.createElement("li")
+    r.appendChild(inner, cell)
+    r.appendChild(row, inner)
+    check arrangedSubviewCount(Id(inner)) == 1
+    r.appendChild(list, row)
+    let early = r.createElement("li")
+    r.insertBefore(list, early, row)
+    check r.isExternallyLaidOut(row)
+    check r.isExternallyLaidOut(cell)
+    check r.isExternallyLaidOut(early)
+    check arrangedSubviewCount(Id(list)) == 0
+    check arrangedSubviewCount(Id(inner)) == 0
+    check appKitOrder(list) == ptrs(early, row)
+    setFrame(Id(row), 0, 0, 300, 48)
+    layoutSubtreeIfNeeded(Id(list))
+    check float(frame(Id(row)).size.height) == 48.0
+
+  test "a sized child keeps its own constraints when un-arranged":
+    let r = CocoaRenderer()
+    let (list, items) = r.listOf(2)
+    let plain = r.createElement("li")
+    r.appendChild(list, plain)
+    r.setExternallyLaidOut(list)
+    # The `height` style switched the translation off on purpose.
+    check not translatesAutoresizingMask(Id(items[0]))
+    check translatesAutoresizingMask(Id(plain))
+
+  test "handing the subtree back re-arranges the lists in logical order":
+    let r = CocoaRenderer()
+    let root = r.createElement("div")
+    let (list, items) = r.listOf(3)
+    r.appendChild(root, list)
+    r.setExternallyLaidOut(root)
+    r.insertBefore(list, items[2], items[0])
+    check arrangedSubviewCount(Id(list)) == 0
+    r.setExternallyLaidOut(root, false)
+    check not r.isExternallyLaidOut(list)
+    check arrangedOrder(list) == ptrs(items[2], items[0], items[1])
 
 suite "CocoaRenderer - Text Content":
   setup:

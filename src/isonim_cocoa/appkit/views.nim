@@ -162,6 +162,28 @@ proc arrangedSubviews*(stackView: Id): Id =
 proc arrangedSubviewCount*(stackView: Id): int =
   nsArrayCount(arrangedSubviews(stackView))
 
+proc arrangedSubviewAt*(stackView: Id; index: int): Id =
+  ## The arranged subview at `index` (0-based, in arrangement order).
+  nsArrayObjectAtIndex(arrangedSubviews(stackView), index)
+
+proc arrangedSubviewIndex*(stackView, view: Id): int =
+  ## Position of `view` in `stackView`'s `arrangedSubviews`, compared by
+  ## identity, or -1 when it is not arranged. A linear scan rather than
+  ## `indexOfObjectIdenticalTo:` keeps `NSNotFound` (NSIntegerMax) out of
+  ## the Nim side.
+  let arranged = arrangedSubviews(stackView)
+  for i in 0 ..< nsArrayCount(arranged):
+    if pointer(nsArrayObjectAtIndex(arranged, i)) == pointer(view):
+      return i
+  -1
+
+proc translatesAutoresizingMask*(view: Id): bool =
+  ## `-[NSView translatesAutoresizingMaskIntoConstraints]`: whether Auto
+  ## Layout derives the view's position and size from its frame.
+  ## `addArrangedSubview:` turns it off for the arranged view.
+  ## https://developer.apple.com/documentation/appkit/nsview/translatesautoresizingmaskintoconstraints
+  msgSendBool(view, sel("translatesAutoresizingMaskIntoConstraints"))
+
 proc setSpacing*(stackView: Id; spacing: cdouble) =
   msgSendVoid(stackView, sel("setSpacing:"), spacing)
 

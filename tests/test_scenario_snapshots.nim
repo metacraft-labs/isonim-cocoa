@@ -66,6 +66,10 @@ proc renderAndSnapshot(state: TaskAppState; name: string): SnapshotResult =
   let engine = newLayoutEngine()
   let root = renderTaskApp[CocoaRenderer, CocoaElement](
     r, state, nopAdd, nopId, nopId, nopFilter, nopClear, engine)
+  # Yoga owns the frames here: declare the tree externally laid out so no
+  # list (an NSStackView) re-arranges its children over Yoga's frames when
+  # the capture lays the tree out.
+  r.setExternallyLaidOut(root)
   engine.calculateLayout(ScreenW.float, ScreenH.float)
   applyLayout(engine, ScreenH.float)
   let res = compareSnapshot(root, name, ScreenW, ScreenH)

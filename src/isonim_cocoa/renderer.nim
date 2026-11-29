@@ -82,6 +82,8 @@ type
     drawerEdge: DrawerEdge                # only used for ekDrawer
     navStackState: NavStackState          # only used for ekNavStack
     hasExplicitBackground*: bool          # true once setStyle("background-color", …) ran
+    hasSizeConstraint: bool               # a width/height style installed a constraint
+    externallyLaidOut: bool               # frames come from outside; see setExternallyLaidOut
 
 var elements: Table[pointer, ElementInfo]
 
@@ -382,6 +384,8 @@ proc applyStyle(elem: CocoaElement; prop, value: string) =
       setHidden(view, false)
   of "width", "height":
     disableAutoresizingMask(view)
+    if inf != nil:
+      inf.hasSizeConstraint = true
     applyLayoutStyle(view, prop, value, isStack)
   of "padding":
     if isStack:
@@ -918,6 +922,101 @@ proc createTextNode*(r: CocoaRenderer; text: string): CocoaElement =
   result = CocoaElement(newNSLabel(text))
   discard ensureInfo(result, ekText, "#text")
 
+# ===========================================================================
+# Who lays out a list's children
+# ===========================================================================
+# `ul` and `ol` are NSStackViews. A stack view positions and sizes only its
+# *arranged* subviews, from the constraints it installs for them; plain
+# subviews keep whatever frame they are given
+# (https://developer.apple.com/documentation/appkit/nsstackview). Which of
+# the two a list's children are depends on who owns the frames:
+#
+# * Native (the default). Nothing outside AppKit sets frames, so the stack
+#   does: every child of a list is an arranged subview, kept in the same
+#   order as the logical children, and the list's `gap`, `align-items` and
+#   `justify-content` styles apply to it.
+# * Externally laid out. A caller that computes frames itself (a Yoga pass,
+#   or a capture adapter with its own layout heuristic) calls
+#   `setExternallyLaidOut` on the root of the subtree it lays out. Lists in
+#   that subtree keep their children as plain subviews, so the next layout
+#   pass (`layoutSubtreeIfNeeded`, which every capture runs) cannot replace
+#   the frames the caller set with the stack's own arrangement.
+#
+# The mode is per element. Anything attached under an externally laid out
+# element becomes externally laid out too, so rows a reactive list adds after
+# the caller marked the tree follow the caller's layout as well. Moving a
+# node out of such a subtree does not clear its mode, so a root the caller
+# marked keeps it when the caller attaches that root to a native container;
+# `setExternallyLaidOut(node, false)` hands a subtree back explicitly.
+
+proc arrangesChildren(pi: ptr ElementInfo): bool {.inline.} =
+  ## Whether the element whose info is `pi` is a stack that arranges its
+  ## children (native mode).
+  pi != nil and pi.kind == ekStack and not pi.externallyLaidOut
+
+proc unarrange(stack, child: CocoaElement) =
+  ## Takes `child` out of `stack`'s arranged subviews. It stays a subview
+  ## (`removeArrangedSubview:` does not remove it from `subviews`).
+  ## `addArrangedSubview:` switched the child's
+  ## `translatesAutoresizingMaskIntoConstraints` off; with no stack
+  ## constraints left, a view in that state has no defined frame, so it is
+  ## switched back on unless a `width` / `height` style constrains the view
+  ## itself (that style switched it off deliberately).
+  if arrangedSubviewIndex(Id(stack), Id(child)) < 0:
+    return
+  removeArrangedSubview(Id(stack), Id(child))
+  let ci = info(child)
+  if ci == nil or not ci.hasSizeConstraint:
+    setTranslatesAutoresizingMaskIntoConstraints(Id(child), true)
+
+proc arrangeBefore(stack, child, reference: CocoaElement) =
+  ## Arranges `child` in `stack` immediately before `reference`, or last
+  ## when `reference` is nil or not arranged in `stack`. `child` must not be
+  ## arranged in `stack` already.
+  let refIdx =
+    if Id(reference).isNil: -1
+    else: arrangedSubviewIndex(Id(stack), Id(reference))
+  if refIdx >= 0:
+    insertArrangedSubview(Id(stack), Id(child), refIdx)
+  else:
+    addArrangedSubview(Id(stack), Id(child))
+
+proc markLayoutMode(node: CocoaElement; external: bool) =
+  ## Sets the layout mode of `node` and of its logical descendants, moving
+  ## the children of every stack whose mode changes into or out of its
+  ## arranged subviews.
+  let inf = info(node)
+  if inf == nil:
+    return
+  if inf.externallyLaidOut != external:
+    inf.externallyLaidOut = external
+    if inf.kind == ekStack:
+      for c in inf.children:
+        if external:
+          unarrange(node, c)
+        else:
+          # None is arranged in external mode, so appending in logical
+          # order reproduces that order.
+          addArrangedSubview(Id(node), Id(c))
+  for c in inf.children:
+    markLayoutMode(c, external)
+
+proc setExternallyLaidOut*(r: CocoaRenderer; root: CocoaElement;
+                           externallyLaidOut = true) =
+  ## Declares that the caller sets the frames of `root` and of everything
+  ## below it, so the renderer must not lay them out: lists in the subtree
+  ## stop arranging their children (see "Who lays out a list's children"
+  ## above). Call it before setting the frames. Elements attached under the
+  ## subtree later inherit the mode. `externallyLaidOut = false` hands the
+  ## subtree back to native layout, re-arranging each list's children in
+  ## their logical order.
+  markLayoutMode(root, externallyLaidOut)
+
+proc isExternallyLaidOut*(r: CocoaRenderer; node: CocoaElement): bool =
+  ## Whether `node` is in a subtree declared with `setExternallyLaidOut`.
+  let inf = info(node)
+  inf != nil and inf.externallyLaidOut
+
 proc detachLogically(child: CocoaElement) =
   ## Removes `child` from its current parent's logical ``children`` list
   ## and clears its parent link. Inserting a node that is already attached
@@ -932,6 +1031,11 @@ proc detachLogically(child: CocoaElement) =
   if ci == nil or ci.parent.isNil:
     return
   let oldInfo = info(ci.parent)
+  if oldInfo != nil and oldInfo.kind == ekStack:
+    # Leave the old list's arrangement before moving: the caller re-adds
+    # the view where it belongs (and re-arranges it, for a move within a
+    # native list, at its new index).
+    unarrange(ci.parent, child)
   if oldInfo != nil:
     for i, c in oldInfo.children:
       if pointer(c) == pointer(child):
@@ -969,8 +1073,12 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
       ci.parent = parent
     return
   addSubview(Id(parent), Id(child))
+  if arrangesChildren(pi):
+    addArrangedSubview(Id(parent), Id(child))
   if pi != nil:
     pi.children.add(child)
+    if pi.externallyLaidOut:
+      markLayoutMode(child, external = true)
   if ci != nil:
     ci.parent = parent
 
@@ -1014,10 +1122,19 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     addSubviewBelow(Id(parent), Id(child), Id(reference))
   else:
     addSubview(Id(parent), Id(child))
+  # A native list also arranges the child at the same place. AppKit keeps
+  # the `subviews` position chosen above: inserting an arranged view that
+  # is already a subview does not re-add it.
+  if arrangesChildren(pi):
+    arrangeBefore(parent, child, reference)
+  if pi != nil and pi.externallyLaidOut:
+    markLayoutMode(child, external = true)
 
 proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
-  removeFromSuperview(Id(child))
   let pi = info(parent)
+  if pi != nil and pi.kind == ekStack:
+    unarrange(parent, child)
+  removeFromSuperview(Id(child))
   if pi != nil:
     for i, c in pi.children:
       if pointer(c) == pointer(child):
