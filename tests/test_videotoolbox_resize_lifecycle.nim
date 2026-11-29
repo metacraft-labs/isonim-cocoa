@@ -105,4 +105,7 @@ when defined(macosx):
 else:
   suite "EPP-M5: VideoToolbox resize lifecycle":
     test "skipped on non-macOS hosts":
-      check true
+      # A real platform limit (no AppKit, Metal or VideoToolbox off
+      # macOS), so the test reports SKIPPED, not a pass that checked
+      # nothing.
+      skip()

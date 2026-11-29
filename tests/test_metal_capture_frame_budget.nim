@@ -85,4 +85,7 @@ else:
   ## Non-macOS host: EPP-M4 is macOS-only by design.
   suite "EPP-M4: Metal capture per-frame budget":
     test "skipped on non-macOS hosts":
-      check true
+      # A real platform limit (no AppKit, Metal or VideoToolbox off
+      # macOS), so the test reports SKIPPED, not a pass that checked
+      # nothing.
+      skip()

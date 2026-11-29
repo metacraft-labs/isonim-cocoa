@@ -16,15 +16,16 @@
 ##
 ## **What runs on THIS Linux host — the LEAF corpus.** Six test files gate
 ## their entire AppKit/objc/isonim-touching body behind a
-## ``when defined(macosx): <macOS body> else: <suite … check true>`` at the
+## ``when defined(macosx): <macOS body> else: <suite … skip()>`` at the
 ## file's own top level, so on a non-macOS host they compile with NO
 ## ``isonim_cocoa/*`` and NO ``isonim`` import at all and run their
-## ``else:`` arm — a real ``unittest`` ``suite`` whose one ``test`` asserts
-## ``check true`` (an exit-0 body the file itself authors for non-macOS
-## hosts, NOT a ``skip()`` and NOT a disabled test). These six are the only
-## host-runnable tests; each compiles + runs to exit 0 on this Linux host
-## (verified). Because their Linux arm imports neither ``isonim_cocoa`` nor
-## ``isonim``, the host-runnable closure reaches NO workspace sibling —
+## ``else:`` arm — a real ``unittest`` ``suite`` whose one ``test`` calls
+## ``skip()``, so it is counted as ``[SKIPPED]`` with its reason (the test
+## name) and exits 0. It used to assert ``check true``, which counted as a
+## pass that checked nothing; ``tests/test_non_macos_placeholders_skip.nim``
+## (``just test-infra``) keeps it a skip. These six are the only
+## host-runnable tests; each compiles + runs to exit 0 on a Linux host.
+## Because their Linux arm imports neither ``isonim_cocoa`` nor ``isonim``, the host-runnable closure reaches NO workspace sibling —
 ## exactly the situation the landed ``isonim-render-serve`` recipe records
 ## for its cocoa/gpui/freya adapter tests. So on this host the recipe is a
 ## **LEAF**: the ``uses:`` block is just the toolchain floor, there is no
@@ -73,8 +74,9 @@
 ##   * HOST-RUNNABLE on Linux (the six below). Each opens with a top-level
 ##     ``import std/[...]`` ONLY, then ``when defined(macosx): <body that
 ##     imports isonim_cocoa/*> else: suite "…": test "skipped on non-macOS
-##     hosts": check true``. On Linux the ``else:`` arm is the whole
-##     program: no objc, no isonim, real ``unittest`` suite, exit 0.
+##     hosts": skip()``. On Linux the ``else:`` arm is the whole
+##     program: no objc, no isonim, real ``unittest`` suite, one skipped
+##     test, exit 0.
 ##       - ``tests/test_metal_capture_frame_budget.nim``   (EPP-M4)
 ##       - ``tests/test_metal_capture_round_trip.nim``     (EPP-M4)
 ##       - ``tests/test_videotoolbox_bitrate.nim``         (EPP-M5)
@@ -154,9 +156,10 @@ type
     binary: string
 
 const hostRunnableTestSpecs: seq[CocoaTestSpec] = @[
-  # The six ``when defined(macosx): … else: suite/check true`` tests. On a
+  # The six ``when defined(macosx): … else: suite/skip()`` tests. On a
   # non-macOS host the ``else:`` arm is the whole program — no objc, no
-  # isonim import — so they compile + run to exit 0 on this Linux host.
+  # isonim import — so they compile + run to exit 0 there, each reporting
+  # one skipped test.
   CocoaTestSpec(source: "tests/test_metal_capture_frame_budget.nim",
     binary: "build/test-bin/test_metal_capture_frame_budget"),
   CocoaTestSpec(source: "tests/test_metal_capture_round_trip.nim",
@@ -202,8 +205,8 @@ package isonim_cocoa:
       # test fails with exit status 127 wherever the host's ``PATH`` lacks
       # it. A decoder independent of the framework under test is the point
       # of these tests, so they do not decode with VideoToolbox instead.
-      # macOS only: off macOS each of the six tests is a placeholder that
-      # runs neither tool. The flake dev shell supplies both on Darwin
+      # macOS only: off macOS each of the six tests is a skipped placeholder
+      # that runs neither tool. The flake dev shell supplies both on Darwin
       # (``ffmpeg-headless``).
       #
       # ``test_videotoolbox_resize_lifecycle`` reads the decoded frame size

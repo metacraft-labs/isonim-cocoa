@@ -75,12 +75,14 @@ test-renderer:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
 
 # Run test infrastructure tests (nimcache locality, `just test` coverage,
-# the timers the AppKit bindings schedule on, snapshots). `test_just_test_runs_every_suite` asks
+# the non-macOS arms of the capture suites reporting SKIPPED, the timers the
+# AppKit bindings schedule on, snapshots). `test_just_test_runs_every_suite` asks
 # `just --dry-run test` which suites this recipe tree runs and fails naming
 # any `tests/test_*.nim` it misses, so a new suite must be added to a recipe.
 test-infra:
     nim c -r --outdir:build/tests --hints:off tests/test_nimcache_is_worktree_local.nim
     nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_just_test_runs_every_suite tests/test_just_test_runs_every_suite.nim
+    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_non_macos_placeholders_skip tests/test_non_macos_placeholders_skip.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_main_thread_timers tests/test_main_thread_timers.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
 
@@ -129,7 +131,7 @@ test-theme:
 
 # Run the Metal capture and VideoToolbox encoder suites that `just build`
 # compiles, with the same flags (`repro.nim`'s test edges), so on macOS they
-# are run as well as built. On other hosts each is a one-check placeholder.
+# are run as well as built. On other hosts each reports one skipped test.
 test-capture:
     for stem in \
         test_metal_capture_frame_budget \

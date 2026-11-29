@@ -144,4 +144,7 @@ else:
   ## Non-macOS host: EPP-M5 is macOS-only by design.
   suite "EPP-M5: VideoToolbox encoder round-trip":
     test "skipped on non-macOS hosts":
-      check true
+      # A real platform limit (no AppKit, Metal or VideoToolbox off
+      # macOS), so the test reports SKIPPED, not a pass that checked
+      # nothing.
+      skip()
