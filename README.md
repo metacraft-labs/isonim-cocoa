@@ -174,16 +174,20 @@ The Task Manager demo lives in
 canonical shared core (`task_app/core/{vm,views}.nim`) is consumed by
 the TUI / web / GPUI / Freya / Cocoa flavours from a single source.
 
-The iOS app's Nim-driven Xcode targets (`IsoNim-Branded`,
-`IsoNim-NimNative`, `IsoNim-Stream`) run the same task app from its iOS
-composition root, `isonim-examples/task_app/main_ios.nim`: its ViewModel
-over the real task service over a store, rendered by `UIKitRenderer` with native UIKit
+The iOS app's Nim-driven Xcode targets (`IsoNim-Branded`, `IsoNim-Stream`)
+run the same task app from its iOS composition root,
+`isonim-examples/task_app/main_ios.nim`: its ViewModel over the real task
+service over a store, rendered by `UIKitRenderer` with native UIKit
 controls. `just build-nim-sim` (or `just build-nim-ios` for a device)
 builds it into `build/libtask_app_ios.a`, and `just xcode-build-nim-sim`
-builds both app targets for the simulator. The Swift shell calls
+builds the Branded target for the simulator. The Swift shell calls
 `isonim_task_start` to mount the app into its root view and
-`isonim_task_stop` to dispose it. `IsoNim-Baseline` and `IsoNim-Native`
-are pure Swift references.
+`isonim_task_stop` to dispose it; the mount drives Nim's event loop from
+the main run loop (`isonim_cocoa/run_loop_pump`). The Stream target links
+`build/libstream_nim_ios.a` (`just build-nim-sim-stream` /
+`build-nim-ios-stream`), one Nim library holding both the task app and the
+settings demo (`ISONIM_DEMO=settings`), so the app carries one Nim
+runtime. `IsoNim-Baseline` and `IsoNim-Native` are pure Swift references.
 
 ## Related projects
 

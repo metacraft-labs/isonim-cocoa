@@ -288,11 +288,12 @@ deploy-native: xcode-generate
     echo "Native app deployed"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Nim static library (for the Nim-driven Branded and NimNative targets)
+# Nim static library (for the Nim-driven Branded target)
 # ─────────────────────────────────────────────────────────────────────────────
 #
-# Both targets run the IsoNim task app from its iOS composition root in
-# isonim-examples (`task_app/main_ios.nim`) and link `build/libtask_app_ios.a`.
+# The Branded target runs the IsoNim task app from its iOS composition root
+# in isonim-examples (`task_app/main_ios.nim`) and links
+# `build/libtask_app_ios.a`.
 
 # Build the task app as a static library for an iOS device (ARM64)
 build-nim-ios:
@@ -302,20 +303,17 @@ build-nim-ios:
 build-nim-sim:
     ./build-nim-ios.sh sim
 
-# Build the Nim-driven app targets (Branded and NimNative) for the iOS
-# Simulator against a freshly built simulator library (env -i avoids Nix
-# linker pollution).
+# Build the Nim-driven app target (Branded) for the iOS Simulator against a
+# freshly built simulator library (env -i avoids Nix linker pollution).
 xcode-build-nim-sim: build-nim-sim xcode-generate
-    for scheme in Branded NimNative; do \
-      /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-        DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-        /usr/bin/xcodebuild build \
-          -project IsoNimCocoa.xcodeproj \
-          -scheme "$scheme" \
-          -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-          -configuration Debug \
-          2>&1 | tail -3; \
-    done
+    /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+      DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+      /usr/bin/xcodebuild build \
+        -project IsoNimCocoa.xcodeproj \
+        -scheme Branded \
+        -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+        -configuration Debug \
+        2>&1 | tail -3
 
 # Deploy branded (IsoNim theme) app to iPhone
 deploy-branded: build-nim-ios xcode-generate

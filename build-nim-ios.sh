@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-nim-ios.sh — Compile the Nim library the iOS app's Nim-driven
-# targets (the Branded and NimNative schemes) link against.
+# Branded target links against.
 #
-# Those targets run the IsoNim task app from its iOS composition root in
+# That target runs the IsoNim task app from its iOS composition root in
 # isonim-examples (`task_app/main_ios.nim`), so this script is kept as the
 # documented spelling and runs `build-nim-ios-task.sh`, which builds
 # `build/libtask_app_ios.a`.

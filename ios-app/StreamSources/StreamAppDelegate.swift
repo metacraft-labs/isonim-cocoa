@@ -5,7 +5,7 @@ import UIKit
 // This binary is a thin shell around `FrameStreamingViewController`:
 //   * The controller hands its `view` to the Nim task app (or the
 //     settings demo, see `ISONIM_DEMO`), the same task app the Branded
-//     and NimNative schemes run.
+//     scheme runs.
 //   * It spins up a TCP listener on port 8200 (also advertised over
 //     Bonjour as `_isonim-stream._tcp.`) that the host-side launcher
 //     binary connects to. Every CADisplayLink tick the controller

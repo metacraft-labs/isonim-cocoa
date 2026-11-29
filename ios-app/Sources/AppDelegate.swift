@@ -67,10 +67,10 @@ struct BrandedDimensions {
     static let deleteIconSize: CGFloat = 20
 }
 
-#if THEME_BRANDED || THEME_NIM_NATIVE
+#if THEME_BRANDED
 
-// Nim-powered variants: thin Swift shell around the IsoNim task app.
-// Both targets link `libtask_app_ios.a`, built by `build-nim-ios-task.sh`
+// Nim-powered variant (Branded): thin Swift shell around the IsoNim task
+// app. It links `libtask_app_ios.a`, built by `build-nim-ios-task.sh`
 // from the task app's iOS composition root in isonim-examples
 // (`task_app/main_ios.nim`): a ViewModel over the real task service,
 // rendered with native UIKit controls (UISwitch, UISegmentedControl).
@@ -78,7 +78,7 @@ struct BrandedDimensions {
 
 // C functions exported from Nim. `isonim_task_start` mounts the app into
 // `rootView`; `isonim_task_stop` disposes it (the reactive root, the
-// ViewModel, the run-loop observer) and detaches its views.
+// ViewModel, the run-loop pump) and detaches its views.
 @_silgen_name("isonim_task_start")
 func isonim_task_start(_ rootView: UnsafeMutableRawPointer, _ width: Double, _ height: Double,
                        _ safeTop: Double, _ safeBottom: Double)
@@ -165,8 +165,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 #endif
 
-#if !THEME_BRANDED && !THEME_NIM_NATIVE
-// When THEME_BRANDED or THEME_NIM_NATIVE is set, Nim drives the entire UI.
+#if !THEME_BRANDED
+// When THEME_BRANDED is set, Nim drives the entire UI.
 // The Swift task model and view controller below are needed for Baseline and Native variants.
 
 // MARK: - Task Model
@@ -911,4 +911,4 @@ extension TaskManagerViewController: UITextFieldDelegate {
     }
 }
 
-#endif // !THEME_BRANDED && !THEME_NIM_NATIVE
+#endif // !THEME_BRANDED

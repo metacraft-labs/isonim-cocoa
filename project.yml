@@ -14,12 +14,10 @@ settings:
     COMPILER_INDEX_STORE_ENABLE: NO
 
 targets:
-  # The two Nim-driven targets run the IsoNim task app: its iOS composition
+  # The Nim-driven app target runs the IsoNim task app: its iOS composition
   # root in isonim-examples (`task_app/main_ios.nim`), built into
   # `build/libtask_app_ios.a` by `build-nim-ios-task.sh` (`just
   # build-nim-sim` for the simulator, `just build-nim-ios` for a device).
-  # They share that library and differ only in bundle id and name, which
-  # keeps both device installs working.
   IsoNim-Branded:
     type: application
     platform: iOS
@@ -31,22 +29,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.metacraft.isonim.cocoa.branded
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: THEME_BRANDED
         PRODUCT_NAME: "IsoNim Branded"
-        PRODUCT_MODULE_NAME: IsoNimCocoa_iOS
-        OTHER_LDFLAGS: ["-ltask_app_ios", "-lobjc", "-lc++"]
-        LIBRARY_SEARCH_PATHS: ["$(PROJECT_DIR)/build"]
-    dependencies: []
-
-  IsoNim-NimNative:
-    type: application
-    platform: iOS
-    sources:
-      - path: ios-app/Sources
-    settings:
-      base:
-        INFOPLIST_FILE: ios-app/Info.plist
-        PRODUCT_BUNDLE_IDENTIFIER: com.metacraft.isonim.cocoa.nimnative
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: THEME_NIM_NATIVE
-        PRODUCT_NAME: "IsoNim NimNative"
         PRODUCT_MODULE_NAME: IsoNimCocoa_iOS
         OTHER_LDFLAGS: ["-ltask_app_ios", "-lobjc", "-lc++"]
         LIBRARY_SEARCH_PATHS: ["$(PROJECT_DIR)/build"]
@@ -120,12 +102,6 @@ schemes:
     build:
       targets:
         IsoNim-Branded: all
-    test:
-      targets: []
-  NimNative:
-    build:
-      targets:
-        IsoNim-NimNative: all
     test:
       targets: []
   Baseline:

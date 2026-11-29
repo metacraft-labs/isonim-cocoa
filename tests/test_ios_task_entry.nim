@@ -1,6 +1,6 @@
 ## Tests for the entry the iOS app's Nim-driven targets call: the task
 ## app's iOS composition root (`isonim-examples/task_app/main_ios.nim`),
-## which the Branded and NimNative schemes link as
+## which the Branded scheme links as
 ## `build/libtask_app_ios.a` (the Stream scheme in `libstream_nim_ios.a`)
 ## and start with `isonim_task_start`.
 ##
