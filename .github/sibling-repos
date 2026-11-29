@@ -8,5 +8,5 @@
 # `repro.nim` declares no `uses: "isonim"` edge (the Linux build graph reaches
 # no sibling), so the committed lock pins this repo only, and a bare name
 # would be refused as unpinned. Move a pin by editing the SHA here.
-isonim=37123d29caca7f6880fd8380a9cf3f44e883587c  # isonim@dev tip (2026-10-31)
-nim-everywhere=23cf930e5b2463d964579b318e01e4ef1cab63b3  # nim-everywhere@dev tip (2026-11-06)
+isonim=db4c4a4c160db6260f93078d808b986a0c1af7e4  # isonim@agents (2026-11-29): carries the loading boundary test-loading needs
+nim-everywhere=cc97d76aeca9a8dcf36d1324583f4f2dc1d45d32  # nim-everywhere@agents (2026-11-29): the revision isonim's own lock pins

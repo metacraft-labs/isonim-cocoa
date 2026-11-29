@@ -108,6 +108,9 @@
 ##       - ``tests/test_fake_clock.nim``         (testing/fake_clock → objc_runtime)
 ##       - ``tests/test_cross_renderer.nim``     (isonim/* + renderer)
 ##       - ``tests/test_scenario_snapshots.nim`` (isonim/* + renderer)
+##       - ``tests/test_loading.nim``            (isonim/* + renderer + loading)
+##       - ``tests/test_loading_boundary_conformance.nim``
+##                                               (isonim/testing + loading)
 ##
 ## **Module search path + compile flags.** The six host-runnable tests
 ## import ONLY ``std/*`` on Linux, so no ``--path`` is strictly required to

@@ -60,6 +60,9 @@ jobs:
       - name: Run test infrastructure tests
         run: nix develop -c bash -c "just test-infra"
 
+      - name: Run loading boundary tests
+        run: nix develop -c bash -c "just test-loading"
+
       - name: Run cross-renderer compatibility tests
         run: nix develop -c bash -c "just test-cross"
 

@@ -91,7 +91,7 @@ jobs:
 
       - name: just test (cross-check)
         # `just test` runs the AppKit suites (test-objc, test-views,
-        # test-renderer, test-infra). They link the Objective-C runtime and
+        # test-renderer, test-infra, test-loading). They link the Objective-C runtime and
         # AppKit, so they compile only on macOS: on Linux and Windows the C
         # back-end stops at `objc/runtime.h: No such file or directory`.
         # They run on the macOS leg only. Every other step runs on every leg.

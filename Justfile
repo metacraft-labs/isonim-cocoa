@@ -78,6 +78,15 @@ test-infra:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_fake_clock tests/test_fake_clock.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
 
+# Run the loading boundary tests: the Cocoa `Loading` in real AppKit views
+# (fallback while a value loads, content once it answers), then IsoNim's
+# loading boundary conformance suite over `CocoaRenderer`. Both import
+# isonim's `core/loading` and its conformance suite from the `../isonim`
+# sibling, so that checkout must carry the loading boundary.
+test-loading:
+    nim c -r --outdir:build/tests --nimcache:nimcache/test_loading tests/test_loading.nim
+    nim c -r --outdir:build/tests --nimcache:nimcache/test_loading_boundary_conformance tests/test_loading_boundary_conformance.nim
+
 # Run cross-renderer tests (requires isonim core as sibling)
 test-cross:
     nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
@@ -87,7 +96,7 @@ test-scenarios:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
 # Run all headless Nim tests
-test: test-objc test-views test-renderer test-infra
+test: test-objc test-views test-renderer test-infra test-loading
 
 # Run all tests including cross-renderer and scenarios
 test-all: test test-cross test-scenarios

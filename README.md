@@ -101,7 +101,8 @@ surface (ObjC runtime, AppKit view wrappers, the `RendererBackend`
 impl, snapshots, fake clocks):
 
 ```bash
-just test                 # headless: ObjC runtime + views + renderer + infra
+just test                 # headless: ObjC runtime + views + renderer + infra + loading
+just test-loading         # the Loading boundary, and IsoNim's conformance suite for it
 just test-cross           # cross-renderer compatibility with isonim core
 just test-scenarios       # branded scenario snapshots
 just test-all             # everything above
@@ -127,6 +128,7 @@ isonim-cocoa/
 │   ├── objc_runtime.nim            # Raw ObjC runtime bindings
 │   ├── foundation.nim              # NSString / NSDictionary helpers
 │   ├── renderer.nim                # CocoaRenderer (AppKit, macOS)
+│   ├── loading.nim                 # Loading boundary for CocoaRenderer
 │   ├── uikit_renderer.nim          # UIKitRenderer (UIKit, iOS)
 │   ├── app_entry.nim               # iOS branded controls entry
 │   ├── app_entry_native.nim        # iOS native controls entry
