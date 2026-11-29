@@ -225,7 +225,8 @@ xcode-test-sim: xcode-generate
 # Device deployment
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Build iOS app for device (ARM64, signed)
+# Build iOS app for device (ARM64, signed), into build/DerivedData so
+# `deploy-device` installs this checkout's build and no other.
 xcode-build-device: xcode-generate
     /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
@@ -234,6 +235,7 @@ xcode-build-device: xcode-generate
         -scheme Native \
         -destination 'generic/platform=iOS' \
         -configuration Debug \
+        -derivedDataPath build/DerivedData \
         CODE_SIGN_IDENTITY="Apple Development" \
         2>&1 | tail -5
 
@@ -241,7 +243,7 @@ xcode-build-device: xcode-generate
 deploy-device: xcode-build-device
     #!/usr/bin/env bash
     set -euo pipefail
-    APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "Tasks Native.app" -path "*/Debug-iphoneos/*" | head -1)
+    APP_PATH=$(find build/DerivedData -name "IsoNim Native.app" -path "*/Debug-iphoneos/*" | head -1)
     if [ -z "$APP_PATH" ]; then
       echo "Error: .app not found. Run 'just xcode-build-device' first."
       exit 1
@@ -249,8 +251,10 @@ deploy-device: xcode-build-device
     echo "Deploying $APP_PATH..."
     ios-deploy --bundle "$APP_PATH"
 
-# Deploy app to connected iPhone (native variant, with team provisioning)
-deploy-iphone: xcode-generate
+# Build one app target for an iOS device with team provisioning (a
+# `-target` build, so the app lands in `build/Debug-iphoneos/`), then
+# install and launch it on the connected iPhone with ios-deploy.
+_deploy-target target app:
     #!/usr/bin/env bash
     set -euo pipefail
     /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
@@ -258,34 +262,25 @@ deploy-iphone: xcode-generate
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
         -project IsoNimCocoa.xcodeproj \
-        -target IsoNimCocoa-Native \
+        -target "{{target}}" \
         -configuration Debug \
         DEVELOPMENT_TEAM=GK3D7BH967 \
         -destination 'generic/platform=iOS' \
         -allowProvisioningUpdates 2>&1 | tail -3
-    APP=$(find build -name "Tasks Native.app" -path "*/Debug-iphoneos/*" | head -1)
+    APP="build/Debug-iphoneos/{{app}}.app"
+    if [ ! -d "$APP" ]; then
+      echo "Error: $APP was not built." >&2
+      exit 1
+    fi
     echo "Installing $APP..."
     ios-deploy --bundle "$APP" --justlaunch 2>&1 | tail -3
-    echo "Done — app should be running on iPhone"
+    echo "{{app}} deployed"
 
-# Deploy native-themed app to iPhone
-deploy-native: xcode-generate
-    #!/usr/bin/env bash
-    set -euo pipefail
-    /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
-      PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-      DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-      /usr/bin/xcodebuild build \
-        -project IsoNimCocoa.xcodeproj \
-        -target IsoNimCocoa-Native \
-        -configuration Debug \
-        DEVELOPMENT_TEAM=GK3D7BH967 \
-        -destination 'generic/platform=iOS' \
-        -allowProvisioningUpdates 2>&1 | tail -3
-    APP=$(find build -name "Tasks Native.app" -path "*/Debug-iphoneos/*" | head -1)
-    echo "Installing $APP..."
-    ios-deploy --bundle "$APP" --justlaunch 2>&1 | tail -3
-    echo "Native app deployed"
+# Deploy the native (pure Swift, system colours) app to the connected iPhone
+deploy-native: xcode-generate (_deploy-target "IsoNim-Native" "IsoNim Native")
+
+# Deploy app to connected iPhone (the native variant)
+deploy-iphone: deploy-native
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Nim static library (for the Nim-driven Branded target)
@@ -315,24 +310,8 @@ xcode-build-nim-sim: build-nim-sim xcode-generate
         -configuration Debug \
         2>&1 | tail -3
 
-# Deploy branded (IsoNim theme) app to iPhone
-deploy-branded: build-nim-ios xcode-generate
-    #!/usr/bin/env bash
-    set -euo pipefail
-    /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
-      PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-      DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-      /usr/bin/xcodebuild build \
-        -project IsoNimCocoa.xcodeproj \
-        -target IsoNimCocoa-Branded \
-        -configuration Debug \
-        DEVELOPMENT_TEAM=GK3D7BH967 \
-        -destination 'generic/platform=iOS' \
-        -allowProvisioningUpdates 2>&1 | tail -3
-    APP=$(find build -name "Tasks IsoNim.app" -path "*/Debug-iphoneos/*" | head -1)
-    echo "Installing $APP..."
-    ios-deploy --bundle "$APP" --justlaunch 2>&1 | tail -3
-    echo "Branded app deployed"
+# Deploy branded (IsoNim theme, Nim-driven) app to iPhone
+deploy-branded: build-nim-ios xcode-generate (_deploy-target "IsoNim-Branded" "IsoNim Branded")
 
 # Deploy both variants to iPhone
 deploy-both: deploy-native deploy-branded
