@@ -1280,6 +1280,7 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
   let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
   let oldSplit = splitBeingLeft(parent, child)
+  let movedWithin = pointer(superview(Id(child))) == pointer(parent)
   let wasSelected = detachLogically(child)
   let pi = info(parent)
   let ci = info(child)
@@ -1302,7 +1303,10 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
     ci.parent = parent
   refreshEnclosingOption(parent)
   if isNativeSplit(pi):
-    tileSplitPanes(parent, joined = child)
+    # A pane moved within the split view (to the end) keeps its size, as
+    # in insertBefore; only a pane that joins gets an equal share.
+    tileSplitPanes(parent,
+                   joined = (if movedWithin: CocoaElement(Id(nil)) else: child))
   if not oldSplit.isNil:
     tileSplitPanes(oldSplit)
 

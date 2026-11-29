@@ -1084,6 +1084,35 @@ suite "CocoaRenderer - Split View Panes":
     check frame(Id(right)).origin.x == 0.0
     checkPanesFill(split)
 
+  test "appendChild of a pane already in the split view keeps its size":
+    # Moving a pane to the end is a move within the split view, as
+    # insertBefore's is: the pane does not join, so it is not given an
+    # equal share.
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    var panes: seq[CocoaElement]
+    for i in 0 .. 2:
+      panes.add r.createElement("div")
+      r.appendChild(split, panes[^1])
+    let t = splitViewDividerThickness(Id(split))
+    splitViewSetPosition(Id(split), 50.0, 0)
+    check frame(Id(panes[0])).size.width == 50.0
+    let middle = frame(Id(panes[1])).size.width
+    let last = frame(Id(panes[2])).size.width
+    r.appendChild(split, panes[0])
+    check appKitOrder(split) == ptrs(panes[1], panes[2], panes[0])
+    check frame(Id(panes[0])).size.width == 50.0
+    check frame(Id(panes[1])).size.width == middle
+    check frame(Id(panes[2])).size.width == last
+    check frame(Id(panes[1])).origin.x == 0.0
+    check frame(Id(panes[0])).origin.x == 400.0 - 50.0
+    checkPanesFill(split)
+    # Appending the pane that is already last changes nothing either.
+    r.appendChild(split, panes[0])
+    check frame(Id(panes[0])).size.width == 50.0
+    check frame(Id(panes[1])).size.width == middle
+    discard t
+
   test "moving a pane out of the split view gives its space to the others":
     let r = CocoaRenderer()
     let split = r.sizedSplit()
