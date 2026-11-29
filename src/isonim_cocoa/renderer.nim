@@ -918,7 +918,31 @@ proc createTextNode*(r: CocoaRenderer; text: string): CocoaElement =
   result = CocoaElement(newNSLabel(text))
   discard ensureInfo(result, ekText, "#text")
 
+proc detachLogically(child: CocoaElement) =
+  ## Removes `child` from its current parent's logical ``children`` list
+  ## and clears its parent link. Inserting a node that is already attached
+  ## *moves* it, as in the DOM: "insert" first removes the node from its old
+  ## parent (https://dom.spec.whatwg.org/#concept-node-insert), and isonim's
+  ## keyed reconciler reorders rows by re-inserting them. Without this the
+  ## node would be listed twice (in the same parent) or in two parents, and
+  ## ``nextSibling`` could cycle. Only the Nim-side bookkeeping is touched:
+  ## AppKit's ``addSubview:`` family already removes a view from its old
+  ## superview, so the callers re-add the view to the hierarchy themselves.
+  let ci = info(child)
+  if ci == nil or ci.parent.isNil:
+    return
+  let oldInfo = info(ci.parent)
+  if oldInfo != nil:
+    for i, c in oldInfo.children:
+      if pointer(c) == pointer(child):
+        oldInfo.children.delete(i)
+        break
+  ci.parent = CocoaElement(Id(nil))
+
 proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
+  ## Appends `child` as the last child of `parent`. A `child` that is
+  ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
+  detachLogically(child)
   let pi = info(parent)
   let ci = info(child)
   # When parent is an ekSelect (NSPopUpButton) and child is an <option>,
@@ -950,7 +974,21 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   if ci != nil:
     ci.parent = parent
 
+proc nextSibling*(r: CocoaRenderer; node: CocoaElement): CocoaElement
+
 proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
+  ## Inserts `child` into `parent` immediately before `reference`; a nil
+  ## `reference`, or one that is not a child of `parent`, means "at the
+  ## end". A `child` that is already attached, to `parent` or elsewhere,
+  ## is moved (DOM semantics, see ``detachLogically``).
+  var reference = reference
+  if pointer(reference) == pointer(child):
+    # Inserting a node before itself leaves it where it is: the DOM
+    # replaces the reference by the node's next sibling
+    # (https://dom.spec.whatwg.org/#concept-node-pre-insert, step 4), and
+    # AppKit cannot position a view relative to itself.
+    reference = r.nextSibling(child)
+  detachLogically(child)
   let pi = info(parent)
   if pi != nil:
     var idx = pi.children.len

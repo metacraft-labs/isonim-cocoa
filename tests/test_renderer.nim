@@ -175,6 +175,155 @@ suite "CocoaRenderer - Tree Operations":
     check pointer(subviewAtIndex(Id(parent), 0)) == pointer(b)
     check pointer(subviewAtIndex(Id(parent), 1)) == pointer(a)
 
+# `appendChild` and `insertBefore` given a node that is already attached
+# *move* it, as in the DOM ("insert" first removes the node from its old
+# parent: https://dom.spec.whatwg.org/#concept-node-insert). isonim's keyed
+# reconciler relies on this to reorder list rows, so the renderer's logical
+# children, each child's parent link and AppKit's `subviews` must all agree
+# after a move: no duplicate entry in the new parent, no stale entry left in
+# the old one.
+
+proc logicalOrder(r: CocoaRenderer; parent: CocoaElement): seq[pointer] =
+  ## The children of `parent` as the renderer's own tree walk sees them.
+  for i in 0 ..< r.childCount(parent):
+    result.add pointer(r.nthChild(parent, i))
+
+proc siblingWalk(r: CocoaRenderer; parent: CocoaElement): seq[pointer] =
+  ## The same children, reached through firstChild/nextSibling. The walk
+  ## is bounded: a node listed twice in its parent makes nextSibling cycle,
+  ## and an unbounded walk would hang instead of failing the check.
+  var c = r.firstChild(parent)
+  while not Id(c).isNil and result.len <= r.childCount(parent):
+    result.add pointer(c)
+    c = r.nextSibling(c)
+
+proc appKitOrder(parent: CocoaElement): seq[pointer] =
+  ## The children of `parent` in AppKit's `subviews` order.
+  for i in 0 ..< subviewCount(Id(parent)):
+    result.add pointer(subviewAtIndex(Id(parent), i))
+
+proc ptrs(elems: varargs[CocoaElement]): seq[pointer] =
+  for e in elems: result.add pointer(e)
+
+suite "CocoaRenderer - Moving Attached Children":
+  setup:
+    resetTree()
+
+  test "insertBefore an earlier sibling moves the child within its parent":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    let c = r.createElement("span")
+    r.appendChild(parent, a)
+    r.appendChild(parent, b)
+    r.appendChild(parent, c)
+    r.insertBefore(parent, c, a)
+    check r.childCount(parent) == 3
+    check r.logicalOrder(parent) == ptrs(c, a, b)
+    check r.siblingWalk(parent) == ptrs(c, a, b)
+    check appKitOrder(parent) == ptrs(c, a, b)
+    check pointer(r.parentNode(c)) == pointer(parent)
+
+  test "insertBefore a later sibling moves the child within its parent":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    let c = r.createElement("span")
+    r.appendChild(parent, a)
+    r.appendChild(parent, b)
+    r.appendChild(parent, c)
+    r.insertBefore(parent, a, c)
+    check r.logicalOrder(parent) == ptrs(b, a, c)
+    check r.siblingWalk(parent) == ptrs(b, a, c)
+    check appKitOrder(parent) == ptrs(b, a, c)
+
+  test "insertBefore a child before itself leaves the order unchanged":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    r.appendChild(parent, a)
+    r.appendChild(parent, b)
+    r.insertBefore(parent, a, a)
+    check r.logicalOrder(parent) == ptrs(a, b)
+    check appKitOrder(parent) == ptrs(a, b)
+
+  test "appendChild of an existing child moves it to the end":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    let c = r.createElement("span")
+    r.appendChild(parent, a)
+    r.appendChild(parent, b)
+    r.appendChild(parent, c)
+    r.appendChild(parent, a)
+    check r.childCount(parent) == 3
+    check r.logicalOrder(parent) == ptrs(b, c, a)
+    check r.siblingWalk(parent) == ptrs(b, c, a)
+    check appKitOrder(parent) == ptrs(b, c, a)
+
+  test "appendChild moves a child from another parent":
+    let r = CocoaRenderer()
+    let oldParent = r.createElement("div")
+    let newParent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    let x = r.createElement("span")
+    r.appendChild(oldParent, a)
+    r.appendChild(oldParent, b)
+    r.appendChild(newParent, x)
+    r.appendChild(newParent, a)
+    check r.logicalOrder(oldParent) == ptrs(b)
+    check r.siblingWalk(oldParent) == ptrs(b)
+    check appKitOrder(oldParent) == ptrs(b)
+    check r.logicalOrder(newParent) == ptrs(x, a)
+    check appKitOrder(newParent) == ptrs(x, a)
+    check pointer(r.parentNode(a)) == pointer(newParent)
+
+  test "insertBefore moves a child from another parent to the right index":
+    let r = CocoaRenderer()
+    let oldParent = r.createElement("div")
+    let newParent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    let x = r.createElement("span")
+    let y = r.createElement("span")
+    r.appendChild(oldParent, a)
+    r.appendChild(oldParent, b)
+    r.appendChild(newParent, x)
+    r.appendChild(newParent, y)
+    r.insertBefore(newParent, a, y)
+    check r.childCount(oldParent) == 1
+    check r.logicalOrder(oldParent) == ptrs(b)
+    check r.siblingWalk(oldParent) == ptrs(b)
+    check appKitOrder(oldParent) == ptrs(b)
+    check r.childCount(newParent) == 3
+    check r.logicalOrder(newParent) == ptrs(x, a, y)
+    check r.siblingWalk(newParent) == ptrs(x, a, y)
+    check appKitOrder(newParent) == ptrs(x, a, y)
+    check pointer(r.parentNode(a)) == pointer(newParent)
+    # Removing it from its new parent must not disturb the old one.
+    r.removeChild(newParent, a)
+    check r.logicalOrder(newParent) == ptrs(x, y)
+    check appKitOrder(newParent) == ptrs(x, y)
+    check r.logicalOrder(oldParent) == ptrs(b)
+
+  test "insertBefore reorders the panes of a split view":
+    let r = CocoaRenderer()
+    let split = r.createElement("split-view")
+    let left = r.createElement("div")
+    let middle = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, middle)
+    r.appendChild(split, right)
+    r.insertBefore(split, right, left)
+    check r.logicalOrder(split) == ptrs(right, left, middle)
+    check appKitOrder(split) == ptrs(right, left, middle)
+
 suite "CocoaRenderer - Text Content":
   setup:
     resetTree()
