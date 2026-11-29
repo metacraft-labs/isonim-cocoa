@@ -72,9 +72,13 @@ test-views:
 test-renderer:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
 
-# Run test infrastructure tests (FakeClock, snapshots)
+# Run test infrastructure tests (nimcache locality, `just test` coverage,
+# FakeClock, snapshots). `test_just_test_runs_every_suite` asks
+# `just --dry-run test` which suites this recipe tree runs and fails naming
+# any `tests/test_*.nim` it misses, so a new suite must be added to a recipe.
 test-infra:
     nim c -r --outdir:build/tests --hints:off tests/test_nimcache_is_worktree_local.nim
+    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_just_test_runs_every_suite tests/test_just_test_runs_every_suite.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_fake_clock tests/test_fake_clock.nim
     nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
 
@@ -95,6 +99,48 @@ test-loading:
 test-no-legacy-apis:
     nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
 
+# Run the AppKit binding suites: accessibility, Auto Layout, dialogs, app
+# lifecycle, media, navigation containers, progress, scroll and table views,
+# selection controls and text controls. Each drives real AppKit objects
+# through the `isonim_cocoa/appkit/*` bindings and the renderer; the
+# autolayout, dialogs and navigation suites also compare snapshots with the
+# goldens in `tests/golden/`.
+test-bindings:
+    for stem in \
+        test_accessibility \
+        test_autolayout \
+        test_dialogs \
+        test_lifecycle \
+        test_media \
+        test_navigation \
+        test_progress \
+        test_scrollview \
+        test_selectioncontrols \
+        test_textcontrols; do \
+      nim c -r --outdir:build/tests --nimcache:"nimcache/$stem" "tests/$stem.nim"; \
+    done
+
+# Run the theme integration tests: IsoNim's theme tokens applied by
+# CocoaRenderer (imports isonim's `theming/theme` from the `../isonim` sibling).
+test-theme:
+    nim c -r --outdir:build/tests --nimcache:nimcache/test_theme_cocoa tests/test_theme_cocoa.nim
+
+# Run the Metal capture and VideoToolbox encoder suites that `just build`
+# compiles, with the same flags (`repro.nim`'s test edges), so on macOS they
+# are run as well as built. On other hosts each is a one-check placeholder.
+test-capture:
+    for stem in \
+        test_metal_capture_frame_budget \
+        test_metal_capture_round_trip \
+        test_videotoolbox_bitrate \
+        test_videotoolbox_dim_envelope \
+        test_videotoolbox_resize_lifecycle \
+        test_videotoolbox_round_trip; do \
+      nim c -r -d:release --mm:orc --threads:on --hints:off \
+        --nimcache:"nimcache/build/$stem" \
+        --out:"build/test-bin/$stem" "tests/$stem.nim"; \
+    done
+
 # Run cross-renderer tests (requires isonim core as sibling)
 test-cross:
     nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
@@ -104,7 +150,7 @@ test-scenarios:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
 # Run all headless Nim tests
-test: test-objc test-views test-renderer test-infra test-loading test-no-legacy-apis
+test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
 
 # Run all tests including cross-renderer and scenarios
 test-all: test test-cross test-scenarios

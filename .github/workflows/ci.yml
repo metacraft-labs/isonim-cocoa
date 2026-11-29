@@ -60,6 +60,15 @@ jobs:
       - name: Run test infrastructure tests
         run: nix develop -c bash -c "just test-infra"
 
+      - name: Run AppKit binding tests
+        run: nix develop -c bash -c "just test-bindings"
+
+      - name: Run theme integration tests
+        run: nix develop -c bash -c "just test-theme"
+
+      - name: Run Metal capture and VideoToolbox tests
+        run: nix develop -c bash -c "just test-capture"
+
       - name: Run loading boundary tests
         run: nix develop -c bash -c "just test-loading"
 

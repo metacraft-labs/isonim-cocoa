@@ -33,6 +33,10 @@
               # See https://github.com/NixOS/nixpkgs (Darwin migration notes).
               pkgs.apple-sdk_15
 
+              # `tests/test_videotoolbox_round_trip.nim` (`just test-capture`)
+              # decodes the encoder's H.264 output with `ffmpeg` from PATH.
+              pkgs.ffmpeg-headless
+
               # iOS device deployment & Xcode project generation
               pkgs.ios-deploy
               pkgs.xcodegen

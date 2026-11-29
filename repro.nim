@@ -67,8 +67,8 @@
 ##
 ## **Per-test platform gating.** Re-derived from each file's imports and
 ## its own ``when defined(...)`` head-guard (the nimble file has no test
-## task; the ``Justfile``'s ``test`` target lists only a macOS subset and
-## is not authoritative for the Linux graph):
+## task; the ``Justfile``'s ``test`` target runs the macOS corpus and is
+## not authoritative for the Linux graph):
 ##
 ##   * HOST-RUNNABLE on Linux (the six below). Each opens with a top-level
 ##     ``import std/[...]`` ONLY, then ``when defined(macosx): <body that
@@ -83,7 +83,9 @@
 ##       - ``tests/test_videotoolbox_round_trip.nim``      (EPP-M5)
 ##
 ##   * macOS-ONLY — host-gated OUT of the Linux graph (NOT weakened, NOT
-##     deleted; they run under the repo's own macOS ``just test`` and would
+##     deleted; they run under the repo's own macOS ``just test``, or
+##     ``just test-all`` for ``test_cross_renderer`` and
+##     ``test_scenario_snapshots``, and would
 ##     get edges on a macOS extraction, consuming ``library isonim_cocoa``
 ##     and — for the ``isonim``-importing ones — a ``uses: "isonim"`` edge).
 ##     Each ``import``s ``isonim_cocoa/objc_runtime`` (or a module that
