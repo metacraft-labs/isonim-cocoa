@@ -193,6 +193,7 @@ proc createNativeView(kind: ElementKind; tag: string): CocoaElement =
   of ekStack:
     result = CocoaElement(newNSStackView(1))  # vertical by default
     setWantsLayer(Id(result))
+    forgetStackLayout(Id(result))
   of ekImage:
     result = CocoaElement(newNSImageView())
     setWantsLayer(Id(result))
@@ -547,6 +548,8 @@ proc applyStyle(elem: CocoaElement; prop, value: string) =
     if isStack:
       let horizontal = value in ["row", "row-reverse"]
       setStackOrientation(view, horizontal)
+      # align-items names a side of the cross axis, which has just turned.
+      reapplyStackAlignment(view)
   of "opacity":
     let alpha = try: parseFloat(value) except: 1.0
     {.emit: """
@@ -978,9 +981,9 @@ proc arrangeBefore(stack, child, reference: CocoaElement) =
     if Id(reference).isNil: -1
     else: arrangedSubviewIndex(Id(stack), Id(reference))
   if refIdx >= 0:
-    insertArrangedSubview(Id(stack), Id(child), refIdx)
+    stackInsertArranged(Id(stack), Id(child), refIdx)
   else:
-    addArrangedSubview(Id(stack), Id(child))
+    stackAddArranged(Id(stack), Id(child))
 
 proc markLayoutMode(node: CocoaElement; external: bool) =
   ## Sets the layout mode of `node` and of its logical descendants, moving
@@ -998,7 +1001,7 @@ proc markLayoutMode(node: CocoaElement; external: bool) =
         else:
           # None is arranged in external mode, so appending in logical
           # order reproduces that order.
-          addArrangedSubview(Id(node), Id(c))
+          stackAddArranged(Id(node), Id(c))
   for c in inf.children:
     markLayoutMode(c, external)
 
@@ -1209,7 +1212,7 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
     return
   addSubview(Id(parent), Id(child))
   if arrangesChildren(pi):
-    addArrangedSubview(Id(parent), Id(child))
+    stackAddArranged(Id(parent), Id(child))
   if pi != nil:
     pi.children.add(child)
     if pi.externallyLaidOut:

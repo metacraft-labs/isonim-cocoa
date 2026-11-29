@@ -187,10 +187,16 @@ proc setFrame*(view: Id; x, y, width, height: cdouble) =
 # ---------------------------------------------------------------------------
 
 proc setAlignment*(stackView: Id; alignment: clong) =
-  ## NSLayoutAttributeCenterY = 4 (center vertically in horizontal stack)
-  ## NSLayoutAttributeCenterX = 3 (center horizontally in vertical stack)
-  ## NSLayoutAttributeTop = 1
-  ## NSLayoutAttributeLeading = 5
+  ## Set the stack's cross-axis alignment, an NSLayoutAttribute
+  ## (AppKit's `NSLayoutConstraint.h`): top = 3, bottom = 4, leading = 5,
+  ## trailing = 6, centerX = 9, centerY = 10, lastBaseline = 11,
+  ## firstBaseline = 12; notAnAttribute = 0 drops the alignment
+  ## constraints. A vertical stack takes leading / centerX / trailing, a
+  ## horizontal one top / centerY / bottom / the baselines. Measured on
+  ## macOS 26: an attribute of the other axis does not leave the stack as
+  ## it is, it switches the stack's orientation, so pick the attribute
+  ## from the current orientation (`stackAlignmentFor`).
+  ## https://developer.apple.com/documentation/appkit/nsstackview/alignment
   msgSendVoid(stackView, sel("setAlignment:"), alignment)
 
 proc setDistribution*(stackView: Id; distribution: clong) =
@@ -269,9 +275,184 @@ proc clearConstraints*(view: Id) =
       setActive(c, false)
     viewConstraints.del(p)
 
+var
+  stackGravities: Table[pointer, int]
+    ## stack -> the gravity area of its children (see "CSS flexbox
+    ## alignment on an NSStackView"); absent means leading.
+  stackAlignItems: Table[pointer, string]
+    ## stack -> its `align-items` value, re-applied when its orientation
+    ## changes.
+
+proc forgetStackLayout*(stackView: Id) =
+  ## Drops the alignment state recorded for `stackView`. A new stack view
+  ## may reuse a released one's address, so call it for every new stack.
+  stackGravities.del(pointer(stackView))
+  stackAlignItems.del(pointer(stackView))
+
 proc resetConstraintTracking*() =
   ## Clear all constraint tracking (for test isolation).
   viewConstraints.clear()
+  stackGravities.clear()
+  stackAlignItems.clear()
+
+# ---------------------------------------------------------------------------
+# CSS flexbox alignment on an NSStackView
+# ---------------------------------------------------------------------------
+# A list (`ul` / `ol`) is an NSStackView. `justify-content` places its
+# children along the stacking axis, `align-items` across it. The AppKit
+# values come from the SDK headers:
+#
+# * NSStackViewDistribution (`NSStackView.h`): gravityAreas = -1, fill = 0,
+#   fillEqually = 1, fillProportionally = 2, equalSpacing = 3,
+#   equalCentering = 4.
+#   https://developer.apple.com/documentation/appkit/nsstackview/distribution-swift.enum
+# * NSStackViewGravity (`NSStackView.h`): top / leading = 1, center = 2,
+#   bottom / trailing = 3.
+#   https://developer.apple.com/documentation/appkit/nsstackview/gravity
+# * NSLayoutAttribute (`NSLayoutConstraint.h`), for `alignment`: see
+#   `setAlignment`.
+#
+# Every distribution except gravityAreas fits the first and last child
+# tightly to the stack's edges, so packing the children at the start, the
+# centre or the end (`flex-start`, `center`, `flex-end`) is gravityAreas
+# with all children in one gravity area. `space-between` is equalSpacing.
+# NSStackView has nothing that leaves space before the first child, so
+# `space-around` and `space-evenly` use equalCentering (equal distances
+# between the children's centres, first and last at the edges), the
+# nearest it offers.
+#
+# `align-items` names a side of the cross axis, which is horizontal in a
+# column (vertical stack) and vertical in a row, so each value maps to an
+# attribute per orientation. NSStackView has no stretch alignment, and
+# notAnAttribute drops the alignment constraints (the header warns the
+# layout may then be ambiguous), so `stretch` (and `normal`, which behaves
+# as stretch in a flex container) aligns to the start, where CSS puts a
+# stretched child that has its own cross size.
+# https://www.w3.org/TR/css-flexbox-1/#justify-content-property
+# https://www.w3.org/TR/css-flexbox-1/#align-items-property
+
+const
+  NSStackViewDistributionGravityAreas* = -1
+  NSStackViewDistributionFill* = 0
+  NSStackViewDistributionFillEqually* = 1
+  NSStackViewDistributionFillProportionally* = 2
+  NSStackViewDistributionEqualSpacing* = 3
+  NSStackViewDistributionEqualCentering* = 4
+
+  NSStackViewGravityLeading* = 1   ## top in a vertical stack
+  NSStackViewGravityCenter* = 2
+  NSStackViewGravityTrailing* = 3  ## bottom in a vertical stack
+
+  NSLayoutAttributeTop* = 3
+  NSLayoutAttributeBottom* = 4
+  NSLayoutAttributeLeading* = 5
+  NSLayoutAttributeTrailing* = 6
+  NSLayoutAttributeCenterX* = 9
+  NSLayoutAttributeCenterY* = 10
+  NSLayoutAttributeLastBaseline* = 11
+  NSLayoutAttributeFirstBaseline* = 12
+
+type
+  JustifyMapping* = tuple[distribution: int, gravity: int]
+
+const
+  justifyContentTable = {
+    "flex-start": (NSStackViewDistributionGravityAreas, NSStackViewGravityLeading),
+    "start": (NSStackViewDistributionGravityAreas, NSStackViewGravityLeading),
+    "normal": (NSStackViewDistributionGravityAreas, NSStackViewGravityLeading),
+    "center": (NSStackViewDistributionGravityAreas, NSStackViewGravityCenter),
+    "flex-end": (NSStackViewDistributionGravityAreas, NSStackViewGravityTrailing),
+    "end": (NSStackViewDistributionGravityAreas, NSStackViewGravityTrailing),
+    "space-between": (NSStackViewDistributionEqualSpacing, NSStackViewGravityLeading),
+    "space-around": (NSStackViewDistributionEqualCentering, NSStackViewGravityLeading),
+    "space-evenly": (NSStackViewDistributionEqualCentering, NSStackViewGravityLeading),
+  }.toTable
+
+  alignItemsTable = {
+    "flex-start": (NSLayoutAttributeLeading, NSLayoutAttributeTop),
+    "start": (NSLayoutAttributeLeading, NSLayoutAttributeTop),
+    "self-start": (NSLayoutAttributeLeading, NSLayoutAttributeTop),
+    "stretch": (NSLayoutAttributeLeading, NSLayoutAttributeTop),
+    "normal": (NSLayoutAttributeLeading, NSLayoutAttributeTop),
+    "center": (NSLayoutAttributeCenterX, NSLayoutAttributeCenterY),
+    "flex-end": (NSLayoutAttributeTrailing, NSLayoutAttributeBottom),
+    "end": (NSLayoutAttributeTrailing, NSLayoutAttributeBottom),
+    "self-end": (NSLayoutAttributeTrailing, NSLayoutAttributeBottom),
+    # Baselines exist across a row only; a column aligns to the start.
+    "baseline": (NSLayoutAttributeLeading, NSLayoutAttributeFirstBaseline),
+    "first baseline": (NSLayoutAttributeLeading, NSLayoutAttributeFirstBaseline),
+    "last baseline": (NSLayoutAttributeLeading, NSLayoutAttributeLastBaseline),
+  }.toTable
+
+proc isVerticalStack(stackView: Id): bool =
+  ## NSUserInterfaceLayoutOrientation: horizontal = 0, vertical = 1.
+  msgSendInt(stackView, sel("orientation")) == 1
+
+proc justifyContentMapping*(value: string): (bool, JustifyMapping) =
+  ## The distribution and gravity area for a `justify-content` value;
+  ## false for a value the table does not know.
+  if value in justifyContentTable:
+    let m = justifyContentTable[value]
+    (true, (distribution: m[0], gravity: m[1]))
+  else:
+    (false, (distribution: 0, gravity: 0))
+
+proc stackAlignmentFor*(value: string; vertical: bool): int =
+  ## The NSLayoutAttribute for an `align-items` value in a vertical (or
+  ## horizontal) stack; -1 for a value the table does not know.
+  if value notin alignItemsTable: return -1
+  let m = alignItemsTable[value]  # (column, row)
+  if vertical: m[0] else: m[1]
+
+proc stackGravity*(stackView: Id): int =
+  ## The gravity area the stack's children go in (leading by default).
+  stackGravities.getOrDefault(pointer(stackView), NSStackViewGravityLeading)
+
+proc stackAddArranged*(stackView, view: Id) =
+  ## Arrange `view` last in `stackView`, in the stack's gravity area. All
+  ## children of a stack share one area, so its order is the arranged
+  ## order. (`addArrangedSubview:` would put it in the leading area.)
+  let g = stackGravity(stackView)
+  if g == NSStackViewGravityLeading:
+    addArrangedSubview(stackView, view)
+  else:
+    msgSendVoid(stackView, sel("addView:inGravity:"), view, clong(g))
+
+proc stackInsertArranged*(stackView, view: Id; index: int) =
+  ## Arrange `view` at `index` of `stackView`'s children, in the stack's
+  ## gravity area (see `stackAddArranged`). A view that is already a
+  ## subview keeps its place in `subviews`.
+  let g = stackGravity(stackView)
+  if g == NSStackViewGravityLeading:
+    insertArrangedSubview(stackView, view, index)
+  else:
+    {.emit: """
+    ((void(*)(id, SEL, id, long, long))objc_msgSend)(
+      (id)`stackView`, sel_registerName("insertView:atIndex:inGravity:"),
+      (id)`view`, (long)`index`, (long)`g`);
+    """.}
+
+proc setStackGravity(stackView: Id; gravity: int) =
+  ## Puts the stack's children, in their order, into `gravity`.
+  if stackGravity(stackView) == gravity:
+    return
+  stackGravities[pointer(stackView)] = gravity
+  var arranged: seq[Id]
+  for i in 0 ..< arrangedSubviewCount(stackView):
+    arranged.add arrangedSubviewAt(stackView, i)
+  # Re-arranging keeps each view a subview, at its place in `subviews`.
+  for v in arranged:
+    removeArrangedSubview(stackView, v)
+  for v in arranged:
+    stackAddArranged(stackView, v)
+
+proc reapplyStackAlignment*(stackView: Id) =
+  ## Re-applies the stack's `align-items` for its current orientation.
+  ## Call it after changing the orientation.
+  let value = stackAlignItems.getOrDefault(pointer(stackView), "")
+  let attr = stackAlignmentFor(value, isVerticalStack(stackView))
+  if attr >= 0:
+    setAlignment(stackView, clong(attr))
 
 # ---------------------------------------------------------------------------
 # CSS-like style application via Auto Layout
@@ -302,35 +483,18 @@ proc applyLayoutStyle*(view: Id; prop, value: string; isStack: bool = false) =
   of "padding-top", "padding-left", "padding-bottom", "padding-right":
     discard  # Would need per-side tracking; handled by "padding" shorthand
   of "align-items":
+    # See "CSS flexbox alignment on an NSStackView".
     if isStack:
-      case value
-      of "center":
-        # NSLayoutAttributeCenterY = 4 for horizontal, CenterX = 3 for vertical
-        # We use centerX (3) as default since stacks are vertical by default
-        setAlignment(view, 9)  # NSLayoutAttributeCenterY = 9 in newer API
-      of "flex-start", "start":
-        setAlignment(view, 5)  # NSLayoutAttributeLeading
-      of "flex-end", "end":
-        setAlignment(view, 6)  # NSLayoutAttributeTrailing
-      of "stretch":
-        setAlignment(view, 0)  # Default (width of stack)
-      else:
-        discard
+      let v = value.strip()
+      if stackAlignmentFor(v, true) >= 0:
+        stackAlignItems[pointer(view)] = v
+        reapplyStackAlignment(view)
   of "justify-content":
     if isStack:
-      case value
-      of "space-between":
-        setDistribution(view, 2)  # equalSpacing
-      of "space-around", "space-evenly":
-        setDistribution(view, 1)  # equalCentering
-      of "center":
-        setDistribution(view, 0)  # gravityAreas
-      of "flex-start", "start":
-        setDistribution(view, 0)  # gravityAreas
-      of "flex-end", "end":
-        setDistribution(view, 0)  # gravityAreas
-      else:
-        discard
+      let (known, m) = justifyContentMapping(value.strip())
+      if known:
+        setDistribution(view, clong(m.distribution))
+        setStackGravity(view, m.gravity)
   of "flex":
     discard  # Handled at parent level during layout
   else:

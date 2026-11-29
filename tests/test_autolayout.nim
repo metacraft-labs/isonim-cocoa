@@ -210,6 +210,197 @@ suite "Auto Layout - Alignment":
     check approxEq(f.origin.x, 100.0, 2.0)
     check approxEq(f.size.width, 100.0, 2.0)
 
+# ---------------------------------------------------------------------------
+# justify-content and align-items on a list (an NSStackView)
+# ---------------------------------------------------------------------------
+# The expected AppKit values are the ones `NSStackView.h` and
+# `NSLayoutConstraint.h` declare (macOS SDK):
+#   NSStackViewDistribution: gravityAreas = -1, fill = 0, fillEqually = 1,
+#     fillProportionally = 2, equalSpacing = 3, equalCentering = 4
+#   NSLayoutAttribute: top = 3, bottom = 4, leading = 5, trailing = 6,
+#     centerX = 9, centerY = 10
+#   NSStackViewGravity: leading/top = 1, center = 2, trailing/bottom = 3
+# A stack view is not flipped: y grows upwards, so in a vertical stack the
+# first child has the largest y.
+
+proc stackDistribution(stack: CocoaElement): int =
+  int(msgSendInt(Id(stack), sel("distribution")))
+
+proc stackAlignment(stack: CocoaElement): int =
+  int(msgSendInt(Id(stack), sel("alignment")))
+
+proc stackOrientation(stack: CocoaElement): int =
+  ## NSUserInterfaceLayoutOrientation: 0 = horizontal, 1 = vertical.
+  int(msgSendInt(Id(stack), sel("orientation")))
+
+proc viewsInGravity(stack: CocoaElement; gravity: int): int =
+  int(msgSendInt(msgSend(Id(stack), sel("viewsInGravity:"), clong(gravity)),
+                 sel("count")))
+
+proc sizedList(r: CocoaRenderer; styles: openArray[(string, string)];
+               w, h: string; n = 2; stylesFirst = true;
+               frameW = 200.0; frameH = 300.0): tuple[list: CocoaElement;
+                                                       items: seq[CocoaElement]] =
+  ## A `ul` of `frameW` x `frameH` pt with `n` `li` children sized `w` x `h`
+  ## (either may be "" for no size style) and no gap. `styles` are set on
+  ## the list before the children are attached, or after with
+  ## `stylesFirst = false`.
+  result.list = r.createElement("ul")
+  setFrame(Id(result.list), 0, 0, frameW, frameH)
+  r.setStyle(result.list, "gap", "0")
+  if stylesFirst:
+    for (p, v) in styles: r.setStyle(result.list, p, v)
+  for i in 0 ..< n:
+    let item = r.createElement("li")
+    if w.len > 0: r.setStyle(item, "width", w)
+    if h.len > 0: r.setStyle(item, "height", h)
+    r.appendChild(result.list, item)
+    result.items.add item
+  if not stylesFirst:
+    for (p, v) in styles: r.setStyle(result.list, p, v)
+  layoutSubtreeIfNeeded(Id(result.list))
+
+suite "Auto Layout - justify-content on a list":
+  setup:
+    resetTree()
+
+  test "each value sets the matching NSStackViewDistribution":
+    let r = CocoaRenderer()
+    for (value, expected) in [("flex-start", -1), ("start", -1),
+                              ("center", -1), ("flex-end", -1), ("end", -1),
+                              ("space-between", 3), ("space-around", 4),
+                              ("space-evenly", 4)]:
+      let list = r.createElement("ul")
+      r.setStyle(list, "justify-content", value)
+      checkpoint value
+      check stackDistribution(list) == expected
+
+  for stylesFirst in [true, false]:
+    let order = if stylesFirst: " (style set before the children)"
+                else: " (style set after the children)"
+
+    test "flex-start packs the children at the top" & order:
+      let r = CocoaRenderer()
+      let (list, items) = r.sizedList({"justify-content": "flex-start"},
+                                      "", "30", stylesFirst = stylesFirst)
+      check frame(Id(items[0])).origin.y == 270.0
+      check frame(Id(items[1])).origin.y == 240.0
+      check viewsInGravity(list, 1) == 2
+
+    test "center packs the children in the middle" & order:
+      let r = CocoaRenderer()
+      let (list, items) = r.sizedList({"justify-content": "center"},
+                                      "", "30", stylesFirst = stylesFirst)
+      # 60 pt of children in 300 pt: 120 pt free above and below.
+      check frame(Id(items[0])).origin.y == 150.0
+      check frame(Id(items[1])).origin.y == 120.0
+      check viewsInGravity(list, 2) == 2
+      check viewsInGravity(list, 1) == 0
+
+    test "flex-end packs the children at the bottom" & order:
+      let r = CocoaRenderer()
+      let (list, items) = r.sizedList({"justify-content": "flex-end"},
+                                      "", "30", stylesFirst = stylesFirst)
+      check frame(Id(items[0])).origin.y == 30.0
+      check frame(Id(items[1])).origin.y == 0.0
+      check viewsInGravity(list, 3) == 2
+
+    test "space-between puts the free space between the children" & order:
+      let r = CocoaRenderer()
+      let (_, items) = r.sizedList({"justify-content": "space-between"},
+                                   "", "30", n = 3, stylesFirst = stylesFirst)
+      check frame(Id(items[0])).origin.y == 270.0
+      check frame(Id(items[1])).origin.y == 135.0
+      check frame(Id(items[2])).origin.y == 0.0
+      for item in items:
+        check frame(Id(item)).size.height == 30.0
+
+  test "children added to a centred list join the centre":
+    let r = CocoaRenderer()
+    let (list, items) = r.sizedList({"justify-content": "center"}, "", "30")
+    let first = r.createElement("li")
+    r.setStyle(first, "height", "30")
+    r.insertBefore(list, first, items[0])
+    layoutSubtreeIfNeeded(Id(list))
+    # 90 pt of children: 105 pt free above and below, so the first one
+    # spans y 165..195.
+    check frame(Id(first)).origin.y == 165.0
+    check frame(Id(items[0])).origin.y == 135.0
+    check frame(Id(items[1])).origin.y == 105.0
+    r.removeChild(list, items[1])
+    layoutSubtreeIfNeeded(Id(list))
+    # 60 pt left: 120 pt free above and below.
+    check frame(Id(first)).origin.y == 150.0
+    check frame(Id(items[0])).origin.y == 120.0
+
+  test "a row packs its children horizontally the same way":
+    let r = CocoaRenderer()
+    let (_, items) = r.sizedList({"flex-direction": "row",
+                                  "justify-content": "flex-end"}, "50", "")
+    check frame(Id(items[0])).origin.x == 100.0
+    check frame(Id(items[1])).origin.x == 150.0
+
+suite "Auto Layout - align-items on a list":
+  setup:
+    resetTree()
+
+  test "a column aligns its children horizontally":
+    let r = CocoaRenderer()
+    for (value, attr, x) in [("flex-start", 5, 0.0), ("start", 5, 0.0),
+                             ("center", 9, 75.0), ("flex-end", 6, 150.0),
+                             ("end", 6, 150.0)]:
+      let (list, items) = r.sizedList({"align-items": value}, "50", "30")
+      checkpoint value
+      check stackOrientation(list) == 1
+      check stackAlignment(list) == attr
+      check frame(Id(items[0])).origin.x == x
+      check frame(Id(items[1])).origin.x == x
+
+  test "a row aligns its children vertically and stays a row":
+    let r = CocoaRenderer()
+    for (value, attr, y) in [("flex-start", 3, 280.0), ("center", 10, 140.0),
+                             ("flex-end", 4, 0.0)]:
+      let (list, items) = r.sizedList({"flex-direction": "row",
+                                       "align-items": value}, "50", "20")
+      checkpoint value
+      check stackOrientation(list) == 0
+      check stackAlignment(list) == attr
+      check frame(Id(items[0])).origin.y == y
+      check frame(Id(items[1])).origin.x == 50.0
+
+  test "align-items set before flex-direction follows the new direction":
+    let r = CocoaRenderer()
+    for (value, attr, y) in [("flex-start", 3, 280.0), ("center", 10, 140.0),
+                             ("flex-end", 4, 0.0)]:
+      let (list, items) = r.sizedList({"align-items": value,
+                                       "flex-direction": "row"}, "50", "20")
+      checkpoint value
+      check stackOrientation(list) == 0
+      check stackAlignment(list) == attr
+      check frame(Id(items[0])).origin.y == y
+      # And back to a column.
+      r.setStyle(list, "flex-direction", "column")
+      layoutSubtreeIfNeeded(Id(list))
+      check stackOrientation(list) == 1
+      let columnAttr = (case attr
+                        of 3: 5    # top -> leading
+                        of 10: 9   # centerY -> centerX
+                        else: 6)   # bottom -> trailing
+      check stackAlignment(list) == columnAttr
+
+  test "stretch aligns to the start instead of dropping the alignment":
+    # NSStackView has no stretch alignment, and `NotAnAttribute` (0) drops
+    # its alignment constraints, which the header warns can leave the
+    # layout ambiguous.
+    let r = CocoaRenderer()
+    let (col, colItems) = r.sizedList({"align-items": "stretch"}, "50", "30")
+    check stackAlignment(col) == 5
+    check frame(Id(colItems[0])).origin.x == 0.0
+    let (row, _) = r.sizedList({"flex-direction": "row",
+                                "align-items": "stretch"}, "50", "20")
+    check stackAlignment(row) == 3
+    check stackOrientation(row) == 0
+
 suite "Auto Layout - Constraint Update":
   setup:
     resetTree()
