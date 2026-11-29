@@ -111,7 +111,7 @@ just test-no-legacy-apis  # no retired resource/suspense/transition API, no hand
 just test-cross           # cross-renderer compatibility with isonim core
 just test-scenarios       # branded scenario snapshots
 just test-ios-sim         # UIKitRenderer suites on the iOS simulator (see below)
-just test-all             # everything above
+just test-all             # everything above, and the XCTests on the simulator
 ```
 
 `UIKitRenderer` imports UIKit, which does not link for macOS, so its suites
@@ -142,9 +142,28 @@ Executables go to
 XCTests (iOS Simulator and device):
 
 ```bash
-just xcode-test-sim       # XCTests on iPhone Simulator
+just xcode-test-sim       # XCTests on an iPhone simulator (in CI and `just test-all`)
 just xcode-build-device   # signed device build
+just test-device          # XCTests on a connected iPhone (manual only)
+just test-stream-frame    # one streamed frame from the Stream app on an iPhone (manual only)
 ```
+
+`just xcode-test-sim` runs the XCTests of the `Native` scheme
+(`ios-app/Tests/`) with `xcodebuild test`, through
+`scripts/xcode-test-sim.sh`. It picks, boots and shuts down the simulator
+device the same way `test-ios-sim` does, and CI runs it in the same
+`ios-sim-tests` job.
+
+Two recipes are manual only, because they need hardware that no CI runner
+has, and no workflow runs them:
+
+- `test-device` needs an iPhone connected to the Mac and a signing team;
+  the same XCTests run on the simulator in CI.
+- `test-stream-frame` needs an iPhone on the network running the Stream app
+  (`just deploy-stream`); it connects to its port 8200 and decodes one
+  frame.
+
+Each is marked `# ci-test-audit: manual-only (...)` in the `Justfile`.
 
 ## Project structure
 

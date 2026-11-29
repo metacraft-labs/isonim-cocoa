@@ -116,8 +116,8 @@ jobs:
     # Nix and no Xcode, so the base `[self-hosted, macos, arm64]` set could
     # hand this job a runner that cannot run it.
     runs-on: [self-hosted, darwin, nix-darwin, aarch64-darwin]
-    # The suites build in well under a minute with a warm cache; the margin
-    # covers a cold build and a first simulator boot.
+    # The suites and the XCTests build in a few minutes with a warm cache;
+    # the margin covers a cold build and a first simulator boot.
     timeout-minutes: 30
     # The persistent runners share one CoreSimulator device set, and
     # `test-ios-sim.sh` boots the first available iPhone and shuts it down
@@ -153,3 +153,25 @@ jobs:
       # skipping it (see scripts/test-ios-sim.sh).
       - name: Run UIKit suites on the iOS simulator
         run: nix develop -c bash -c "just test-ios-sim"
+
+      # The XCTests of the `Native` scheme (`ios-app/Tests`, hosted by the
+      # pure-Swift IsoNim Native app). They need what the step above needs, a
+      # full Xcode and an iOS simulator runtime, so they run in this job, on
+      # the same runners and under the same one-at-a-time concurrency group.
+      # `scripts/xcode-test-sim.sh` picks and boots the device the same way
+      # (and shuts it down again if it booted it), runs xcodebuild outside the
+      # dev shell's environment, and fails on a failing or empty test run.
+      # `xcodegen` (for `xcode-generate`) comes from the dev shell.
+      - name: Run XCTests on the iOS simulator
+        run: nix develop -c bash -c "just xcode-test-sim"
+
+      # The full xcodebuild log, for a failure that the printed tail of it
+      # does not explain.
+      - name: Upload the xcodebuild log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-test-sim-log
+          path: build/xcode-test-sim.log
+          retention-days: 7
+          if-no-files-found: ignore

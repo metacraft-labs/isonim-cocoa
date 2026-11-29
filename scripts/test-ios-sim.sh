@@ -20,7 +20,8 @@
 #      name) or else the first available iPhone on an iOS runtime, preferring
 #      one that is already booted. If the device is shut down it is booted
 #      and, when the script exits, shut down again, so the host is left as it
-#      was found.
+#      was found. Steps 1 and 2 live in `ios-sim-device.sh`, which
+#      `xcode-test-sim.sh` shares.
 #   3. Builds each Nim test with the dev shell's (or PATH's) `nim`, as a plain
 #      executable for the simulator: `--os:macosx -d:ios` (iOS is Darwin to
 #      Nim, the same choice `build-nim-ios.sh` makes) with
@@ -57,18 +58,17 @@ die() { echo "test-ios-sim: $*" >&2; exit 1; }
 command -v nim >/dev/null || die "no nim on PATH (run inside 'nix develop')"
 
 # ---------------------------------------------------------------------------
-# 1. Xcode, clang and the simulator SDK
+# 1 and 2. Xcode and the simulator device (shared with xcode-test-sim.sh):
+# sets DEVDIR, `xc`, UDID and NAME, boots the device, and shuts it down on
+# exit if it booted it.
 # ---------------------------------------------------------------------------
-DEVDIR="${IOS_SIM_DEVELOPER_DIR:-$(/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/xcode-select -p 2>/dev/null || true)}"
-[ -n "$DEVDIR" ] && [ -d "$DEVDIR" ] || die "no Xcode developer directory (xcode-select -p)"
+IOS_SIM_LOG_PREFIX=test-ios-sim
+# shellcheck source=ios-sim-device.sh
+. "$SCRIPT_DIR/ios-sim-device.sh"
 
-# Every Xcode tool runs with a clean environment; see the header.
-xc() {
-  /usr/bin/env -i HOME="${HOME:-/tmp}" TMPDIR="${TMPDIR:-/tmp}" \
-    PATH=/usr/bin:/bin:/usr/sbin:/sbin DEVELOPER_DIR="$DEVDIR" \
-    /usr/bin/xcrun "$@"
-}
-
+# ---------------------------------------------------------------------------
+# Clang and the simulator SDK
+# ---------------------------------------------------------------------------
 SDK="$(xc --sdk iphonesimulator --show-sdk-path 2>/dev/null || true)"
 [ -n "$SDK" ] && [ -d "$SDK" ] ||
   die "no iPhoneSimulator SDK in $DEVDIR (a full Xcode is needed, not the Command Line Tools)"
@@ -83,46 +83,6 @@ TARGET="$ARCH-apple-ios17.0-simulator"
 
 export IOS_SIM_CLANG="$CLANG" IOS_SIM_SDK="$SDK" IOS_SIM_TARGET="$TARGET" \
        IOS_SIM_DEVELOPER_DIR="$DEVDIR"
-
-# ---------------------------------------------------------------------------
-# 2. The simulator device
-# ---------------------------------------------------------------------------
-# `simctl list devices available` prints a "-- iOS 26.2 --" header per
-# runtime followed by lines "    iPhone 17 Pro (UDID) (Shutdown)".
-DEVICES="$(xc simctl list devices available 2>/dev/null)" ||
-  die "xcrun simctl failed; is the iOS simulator installed?"
-IOS_DEVICES="$(printf '%s\n' "$DEVICES" |
-  awk '/^-- iOS /{ios=1; next} /^-- /{ios=0} ios && /\([0-9A-F-]{36}\)/')"
-
-if [ -n "${IOS_SIM_DEVICE:-}" ]; then
-  LINE="$(printf '%s\n' "$IOS_DEVICES" |
-    awk -v d="$IOS_SIM_DEVICE" 'index($0, "(" d ")") || index($0, "    " d " (") == 1 {print; exit}')"
-  [ -n "$LINE" ] || die "IOS_SIM_DEVICE=$IOS_SIM_DEVICE is not an available iOS simulator device"
-else
-  LINE="$(printf '%s\n' "$IOS_DEVICES" | grep 'iPhone' | grep '(Booted)' | head -1 || true)"
-  [ -n "$LINE" ] || LINE="$(printf '%s\n' "$IOS_DEVICES" | grep 'iPhone' | head -1 || true)"
-  [ -n "$LINE" ] || die "no available iPhone simulator on an iOS runtime (xcrun simctl list devices available)"
-fi
-UDID="$(printf '%s\n' "$LINE" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
-NAME="$(printf '%s\n' "$LINE" | sed -E 's/^ *(.*) \([0-9A-F-]{36}\).*/\1/')"
-
-BOOTED_HERE=0
-shutdown_if_booted_here() {
-  if [ "$BOOTED_HERE" = 1 ]; then
-    echo "test-ios-sim: shutting down $NAME ($UDID), which was shut down before"
-    xc simctl shutdown "$UDID" || echo "test-ios-sim: WARNING: could not shut down $UDID" >&2
-  fi
-}
-trap shutdown_if_booted_here EXIT
-
-if printf '%s\n' "$LINE" | grep -q '(Booted)'; then
-  echo "test-ios-sim: using $NAME ($UDID), already booted"
-else
-  echo "test-ios-sim: booting $NAME ($UDID)"
-  BOOTED_HERE=1
-  # `bootstatus -b` boots the device if needed and waits until it is ready.
-  xc simctl bootstatus "$UDID" -b >/dev/null || die "could not boot $UDID"
-fi
 
 # ---------------------------------------------------------------------------
 # 3 and 4. Build and run each test

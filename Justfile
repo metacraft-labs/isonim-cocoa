@@ -6,7 +6,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Environment
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Verify dev environment prerequisites
+# Verify dev environment prerequisites. A diagnostic, not a test: it prints
+# tool versions and asserts nothing, so CI has nothing to run it for.
+# ci-test-audit: not a test (prints tool versions, asserts nothing)
 verify-env:
     #!/usr/bin/env bash
     set -e
@@ -173,10 +175,12 @@ test-ios-sim:
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
 
-# Run all tests including cross-renderer, scenarios and the UIKit suites on
-# the iOS simulator (macOS with Xcode and an iOS simulator runtime only; CI
-# runs `test-ios-sim` as its own job, see `.github/workflows/ci.yml`)
-test-all: test test-cross test-scenarios test-ios-sim
+# Run all tests including cross-renderer, scenarios, the UIKit suites and
+# the XCTests on the iOS simulator (macOS with Xcode and an iOS simulator
+# runtime only; CI runs `test-ios-sim` and `xcode-test-sim` in their own
+# job, see `.github/workflows/ci.yml`)
+# ci-test-audit: covered-by its dependencies (ci.yml runs every recipe test-all depends on, test through its sub-recipes)
+test-all: test test-cross test-scenarios test-ios-sim xcode-test-sim
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Task-app demo (canonical home in isonim-examples since EX-M5)
@@ -213,16 +217,15 @@ xcode-build-sim: xcode-generate
         -configuration Debug \
         2>&1 | tail -5
 
-# Run XCTests on iOS Simulator (env -i avoids Nix linker pollution)
+# Run the XCTests of the `Native` scheme (`ios-app/Tests`) on an iOS
+# simulator. `scripts/xcode-test-sim.sh` picks, boots and afterwards shuts
+# down the device the way `test-ios-sim` does (`IOS_SIM_DEVICE=<udid or
+# name>` picks one), runs xcodebuild under `env -i` (no Nix linker
+# pollution) with its products in build/DerivedData-sim
+# (`XCODE_DERIVED_DATA` overrides), and fails on a failing or empty run.
+# CI runs it in the `ios-sim-tests` job of `.github/workflows/ci.yml`.
 xcode-test-sim: xcode-generate
-    /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-      DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-      /usr/bin/xcodebuild test \
-        -project IsoNimCocoa.xcodeproj \
-        -scheme Native \
-        -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-        -configuration Debug \
-        2>&1 | grep -E "Test Case|Executed|BUILD"
+    scripts/xcode-test-sim.sh
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Device deployment
@@ -410,6 +413,10 @@ deploy-stream: build-stream
 # `ip=...` (default `iPhone.local` which works if the Mac and the iPhone
 # share the same Wi-Fi). The test exits non-zero if the packet doesn't
 # decode cleanly.
+#
+# Manual only: it needs a running iPhone with the Stream app on the network,
+# which no CI runner has, so no workflow runs it.
+# ci-test-audit: manual-only (needs an iPhone running the Stream app on the network)
 test-stream-frame ip="iPhone.local":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -466,7 +473,11 @@ test-stream-frame ip="iPhone.local":
     sed -i.bak 's/^    //' "$SCRIPT"
     "$PYTHON" "$SCRIPT" "$HOST" "$PORT"
 
-# Run XCTests on connected device
+# Run XCTests on a connected device. Manual only: it needs an iPhone
+# connected to the Mac and a signing team, which no CI runner has, so no
+# workflow runs it. The same XCTests run on the simulator in CI
+# (`xcode-test-sim`).
+# ci-test-audit: manual-only (needs a connected iPhone and a signing team)
 test-device: xcode-generate
     /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
