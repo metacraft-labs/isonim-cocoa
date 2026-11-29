@@ -25,7 +25,8 @@
 ## pass that checked nothing; ``tests/test_non_macos_placeholders_skip.nim``
 ## (``just test-infra``) keeps it a skip. These six are the only
 ## host-runnable tests; each compiles + runs to exit 0 on a Linux host.
-## Because their Linux arm imports neither ``isonim_cocoa`` nor ``isonim``, the host-runnable closure reaches NO workspace sibling —
+## Because their Linux arm imports neither ``isonim_cocoa`` nor ``isonim``,
+## the host-runnable closure reaches NO workspace sibling —
 ## exactly the situation the landed ``isonim-render-serve`` recipe records
 ## for its cocoa/gpui/freya adapter tests. So on this host the recipe is a
 ## **LEAF**: the ``uses:`` block is just the toolchain floor, there is no
@@ -215,10 +216,12 @@ package isonim_cocoa:
       # ``test_videotoolbox_round_trip`` decodes each frame with ``ffmpeg``,
       # which is NOT declared yet: reprobuild's catalog defines ``ffmpeg``
       # as the FFmpeg *libraries* (it anchors on ``libavcodec``), so
-      # ``"ffmpeg"`` here selects a library that path provisioning cannot
-      # realize and stops tool resolution for the whole package ("selects a
-      # library ... has no realization for it"). Declare it once the catalog
-      # names the ``ffmpeg`` executable.
+      # ``"ffmpeg"`` here would select the libraries, not the program. With
+      # it declared, the environment still records no ``ffmpeg`` executable
+      # (``ffprobe`` above is resolved from PATH and bound by digest), and
+      # where path mode has to realize the selector it refuses it as a
+      # library ("selects a library ... has no realization for it").
+      # Declare it once the catalog names the ``ffmpeg`` executable.
     else:
       "gcc >=12"
     # ``just`` is declared because the ``Justfile`` recipes (``just build``,
