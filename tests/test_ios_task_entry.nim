@@ -12,7 +12,8 @@
 ## What is checked, each by what UIKit holds:
 ##
 ## - a mount attaches the app shell to the host view in its safe area,
-##   shows the store's three sample tasks and lays every row out;
+##   shows the store's three sample tasks and lays every row out, with the
+##   summary bar as wide as the width it is given;
 ## - an action's answer reaches the views only when the app's event loop is
 ##   pumped, and the main run-loop observer the mount installs does pump
 ##   it (UIKit runs no Nim event loop, so without it a tap changes
@@ -91,10 +92,10 @@ const
   SafeTop = 62.0
   SafeBottom = 34.0
 
-proc newHost(): Id =
+proc newHost(width = ScreenW): Id =
   result = uiViewNew()
   msgSendVoidCGRect(result, sel("setFrame:"), CGRect(
-    size: CGSize(width: ScreenW, height: ScreenH)))
+    size: CGSize(width: width, height: ScreenH)))
 
 proc frameOf(v: UIKitElement): CGRect = msgSendCGRect(Id(v), sel("frame"))
 
@@ -136,6 +137,19 @@ suite "iOS task app entry":
         check frameOf(r).size.width > 0
       check frameOf(rs[1]).origin.y > frameOf(rs[0]).origin.y
     unmountTaskApp(m)
+
+  test "the summary bar spans the width the mount is given":
+    # The app shell pads its content by 12 points on each side.
+    for width in [ScreenW, 320.0]:
+      let host = newHost(width)
+      let m = mountTaskApp(host, width, ScreenH, SafeTop, SafeBottom,
+                           pumpOnMainRunLoop = false)
+      let summary = frameOf(leavesFor(m.vm).summaryNode)
+      check summary.origin.x == 12
+      check summary.size.width == width - 24
+      # As wide as the list above it.
+      check summary.size.width == frameOf(leavesFor(m.vm).listNode).size.width
+      unmountTaskApp(m)
 
   test "an action's answer is shown once the app's event loop is pumped":
     let host = newHost()
