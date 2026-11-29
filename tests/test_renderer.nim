@@ -8,6 +8,7 @@ import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
 import isonim_cocoa/appkit/autolayout
+import isonim_cocoa/appkit/navigation
 import isonim_cocoa/renderer
 
 proc hash(e: CocoaElement): Hash =
@@ -954,3 +955,176 @@ suite "CocoaRenderer - Select Options":
     items.val = @[]
     check menuTitles(s).len == 0
     disposeRoot()
+
+# ===========================================================================
+# Split view panes
+# ===========================================================================
+# A `split-view` is an NSSplitView, whose panes are its subviews in order.
+# A pane made with `init` is 0 x 0, and outside a window NSSplitView does
+# not size its panes by itself, so the renderer shares the split view out
+# among them (https://developer.apple.com/documentation/appkit/nssplitview/adjustsubviews()):
+# a pane that joins gets an equal share and the others give up space in
+# proportion to their sizes; when a pane leaves, the others take its space
+# in proportion; a pane that moves keeps its size. A split view whose
+# frames the caller sets (`setExternallyLaidOut`) is left alone.
+#
+# `adjustSubviews` aligns pane edges to the backing pixel grid (half points
+# at 2x), so a share that is not a whole number of pixels, such as a third
+# of 382 pt, comes out up to half a point off the exact fraction; the panes
+# still tile the split view exactly (`checkPanesFill`).
+
+const pixelSlack = 0.5
+
+proc paneFrames(split: CocoaElement): seq[CGRect] =
+  for i in 0 ..< subviewCount(Id(split)):
+    result.add frame(subviewAtIndex(Id(split), i))
+
+proc checkPanesFill(split: CocoaElement) =
+  ## The panes and the dividers between them tile the split view's width,
+  ## left to right, each pane as tall as the split view.
+  let t = splitViewDividerThickness(Id(split))
+  let sf = frame(Id(split))
+  var x = 0.0
+  for f in paneFrames(split):
+    check abs(f.origin.x - x) < 0.01
+    check f.size.height == sf.size.height
+    x = f.origin.x + f.size.width + t
+  check abs(x - t - sf.size.width) < 0.01
+
+proc sizedSplit(r: CocoaRenderer; w = 400.0; h = 200.0): CocoaElement =
+  result = r.createElement("split-view")
+  setFrame(Id(result), 0, 0, w, h)
+
+suite "CocoaRenderer - Split View Panes":
+  setup:
+    resetTree()
+
+  test "appendChild of two panes shares the split view between them":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    let t = splitViewDividerThickness(Id(split))
+    check t > 0
+    check frame(Id(left)).size.width == (400.0 - t) / 2
+    check frame(Id(right)).size.width == (400.0 - t) / 2
+    checkPanesFill(split)
+
+  test "a single pane fills the split view":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let only = r.createElement("div")
+    r.appendChild(split, only)
+    check frame(Id(only)).size.width == 400.0
+    check frame(Id(only)).size.height == 200.0
+
+  test "insertBefore gives the new pane an equal share at its place":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    let middle = r.createElement("div")
+    r.insertBefore(split, middle, right)
+    check appKitOrder(split) == ptrs(left, middle, right)
+    let t = splitViewDividerThickness(Id(split))
+    for pane in [left, middle, right]:
+      check abs(frame(Id(pane)).size.width - (400.0 - 2 * t) / 3) <= pixelSlack
+    checkPanesFill(split)
+
+  test "a joining pane takes an equal share and the others shrink in proportion":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    let t = splitViewDividerThickness(Id(split))
+    splitViewSetPosition(Id(split), 100.0, 0)
+    check frame(Id(left)).size.width == 100.0
+    let third = r.createElement("div")
+    r.appendChild(split, third)
+    let avail = 400.0 - 2 * t
+    check abs(frame(Id(third)).size.width - avail / 3) <= pixelSlack
+    # left : right stays 100 : (400 - t - 100).
+    let ratio = frame(Id(left)).size.width / frame(Id(right)).size.width
+    check abs(ratio - 100.0 / (400.0 - t - 100.0)) < 0.01
+    checkPanesFill(split)
+
+  test "removeChild gives the removed pane's space to the others":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    var panes: seq[CocoaElement]
+    for i in 0 .. 2:
+      panes.add r.createElement("div")
+      r.appendChild(split, panes[^1])
+    r.removeChild(split, panes[1])
+    let t = splitViewDividerThickness(Id(split))
+    check appKitOrder(split) == ptrs(panes[0], panes[2])
+    check abs(frame(Id(panes[0])).size.width - (400.0 - t) / 2) < 0.01
+    check abs(frame(Id(panes[2])).size.width - (400.0 - t) / 2) < 0.01
+    checkPanesFill(split)
+
+  test "moving a pane within the split view keeps its size":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    splitViewSetPosition(Id(split), 100.0, 0)
+    let t = splitViewDividerThickness(Id(split))
+    r.insertBefore(split, right, left)
+    check appKitOrder(split) == ptrs(right, left)
+    check frame(Id(right)).size.width == 400.0 - t - 100.0
+    check frame(Id(left)).size.width == 100.0
+    check frame(Id(right)).origin.x == 0.0
+    checkPanesFill(split)
+
+  test "moving a pane out of the split view gives its space to the others":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    let elsewhere = r.createElement("div")
+    r.appendChild(elsewhere, right)
+    check appKitOrder(split) == ptrs(left)
+    check frame(Id(left)).size.width == 400.0
+
+  test "a horizontal split view shares its height":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit(200.0, 400.0)
+    msgSendVoidBool(Id(split), sel("setVertical:"), false)
+    let top = r.createElement("div")
+    let bottom = r.createElement("div")
+    r.appendChild(split, top)
+    r.appendChild(split, bottom)
+    let t = splitViewDividerThickness(Id(split))
+    check frame(Id(top)).size.height == (400.0 - t) / 2
+    check frame(Id(bottom)).size.height == (400.0 - t) / 2
+    check frame(Id(top)).size.width == 200.0
+
+  test "an externally laid out split view keeps the caller's pane frames":
+    let r = CocoaRenderer()
+    let split = r.sizedSplit()
+    r.setExternallyLaidOut(split)
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    setFrame(Id(left), 0, 0, 50, 200)
+    r.appendChild(split, right)
+    setFrame(Id(right), 60, 0, 70, 200)
+    let third = r.createElement("div")
+    r.insertBefore(split, third, right)
+    r.removeChild(split, third)
+    check frame(Id(left)).size.width == 50.0
+    check frame(Id(right)).size.width == 70.0
+    check frame(Id(right)).origin.x == 60.0
+    # Handed back to native layout, the panes fill the split view again.
+    r.setExternallyLaidOut(split, false)
+    checkPanesFill(split)

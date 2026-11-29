@@ -985,6 +985,74 @@ proc arrangeBefore(stack, child, reference: CocoaElement) =
   else:
     stackAddArranged(Id(stack), Id(child))
 
+# ===========================================================================
+# Who sizes a split view's panes
+# ===========================================================================
+# A `split-view` is an NSSplitView: its panes are its subviews, laid out
+# side by side (or one above the other) in `subviews` order, with a divider
+# between each two. A pane made with `init` is 0 x 0, and outside a window
+# NSSplitView does not size the panes it is given, so in native mode the
+# renderer shares the split view out after each change to its panes:
+#
+# * a pane that joins (append, insert, or a move from another parent) gets
+#   an equal share, 1/n of the space the dividers leave, and the panes
+#   already there give up the rest in proportion to their sizes, so a
+#   divider the user moved keeps its relative place;
+# * when a pane leaves, the others take its space in proportion
+#   (`adjustSubviews`, https://developer.apple.com/documentation/appkit/nssplitview/adjustsubviews());
+# * a pane that moves within the split view keeps its size; only the
+#   origins are recomputed.
+#
+# A split view in an externally laid out subtree (see "Who lays out a
+# list's children") keeps whatever frames the caller sets: the renderer
+# only orders its panes. Handing it back to native layout re-tiles the
+# panes from their current sizes.
+
+proc isNativeSplit(pi: ptr ElementInfo): bool {.inline.} =
+  pi != nil and pi.kind == ekSplitView and not pi.externallyLaidOut
+
+proc paneLength(split, pane: Id): float =
+  ## A pane's size along the split view's axis.
+  let f = frame(pane)
+  if splitViewIsVertical(split): float(f.size.width) else: float(f.size.height)
+
+proc setPaneLength(split, pane: Id; length: float) =
+  let f = frame(pane)
+  if splitViewIsVertical(split):
+    setFrameSize(pane, length, f.size.height)
+  else:
+    setFrameSize(pane, f.size.width, length)
+
+proc tileSplitPanes(split: CocoaElement; joined = CocoaElement(Id(nil))) =
+  ## Re-tiles the panes of the native split view `split`; `joined` is a
+  ## pane that has just joined it (see "Who sizes a split view's panes").
+  let sv = Id(split)
+  let n = subviewCount(sv)
+  if n == 0: return
+  let f = frame(sv)
+  let total = if splitViewIsVertical(sv): float(f.size.width)
+              else: float(f.size.height)
+  let avail = total - float(n - 1) * float(splitViewDividerThickness(sv))
+  if not joined.isNil and avail > 0:
+    let share = avail / float(n)
+    var others = 0.0
+    for i in 0 ..< n:
+      let v = subviewAtIndex(sv, i)
+      if pointer(v) != pointer(joined):
+        others += paneLength(sv, v)
+    for i in 0 ..< n:
+      let v = subviewAtIndex(sv, i)
+      if pointer(v) == pointer(joined):
+        setPaneLength(sv, v, share)
+      elif others > 0:
+        setPaneLength(sv, v, paneLength(sv, v) * (avail - share) / others)
+      else:
+        # None of the others has a size yet: all get equal shares.
+        setPaneLength(sv, v, share)
+  # Fits the sizes to the split view (in proportion) and sets the origins
+  # and the cross-axis size.
+  msgSendVoid(sv, sel("adjustSubviews"))
+
 proc markLayoutMode(node: CocoaElement; external: bool) =
   ## Sets the layout mode of `node` and of its logical descendants, moving
   ## the children of every stack whose mode changes into or out of its
@@ -1002,6 +1070,8 @@ proc markLayoutMode(node: CocoaElement; external: bool) =
           # None is arranged in external mode, so appending in logical
           # order reproduces that order.
           stackAddArranged(Id(node), Id(c))
+    elif inf.kind == ekSplitView and not external:
+      tileSplitPanes(node)
   for c in inf.children:
     markLayoutMode(c, external)
 
@@ -1195,10 +1265,21 @@ proc attachOption(parent, child: CocoaElement; wasSelected, wasAttached: bool) =
     (not wasAttached and ci != nil and ci.attributes.hasKey("selected"))
   insertOptionItem(parent, child, selectIt)
 
+proc splitBeingLeft(newParent, child: CocoaElement): CocoaElement =
+  ## The native split view `child` is a pane of, when inserting it into
+  ## `newParent` takes it out of that split view (nil otherwise). Its
+  ## remaining panes are re-tiled once `child` has left.
+  let ci = info(child)
+  if ci == nil or ci.parent.isNil or pointer(ci.parent) == pointer(newParent):
+    return CocoaElement(Id(nil))
+  if isNativeSplit(info(ci.parent)): ci.parent
+  else: CocoaElement(Id(nil))
+
 proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   ## Appends `child` as the last child of `parent`. A `child` that is
   ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
   let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
+  let oldSplit = splitBeingLeft(parent, child)
   let wasSelected = detachLogically(child)
   let pi = info(parent)
   let ci = info(child)
@@ -1220,6 +1301,10 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   if ci != nil:
     ci.parent = parent
   refreshEnclosingOption(parent)
+  if isNativeSplit(pi):
+    tileSplitPanes(parent, joined = child)
+  if not oldSplit.isNil:
+    tileSplitPanes(oldSplit)
 
 proc nextSibling*(r: CocoaRenderer; node: CocoaElement): CocoaElement
 
@@ -1236,6 +1321,8 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     # AppKit cannot position a view relative to itself.
     reference = r.nextSibling(child)
   let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
+  let oldSplit = splitBeingLeft(parent, child)
+  let movedWithin = pointer(superview(Id(child))) == pointer(parent)
   let wasSelected = detachLogically(child)
   let pi = info(parent)
   if pi != nil:
@@ -1274,6 +1361,12 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
   if pi != nil and pi.externallyLaidOut:
     markLayoutMode(child, external = true)
   refreshEnclosingOption(parent)
+  if isNativeSplit(pi):
+    # A pane moved within the split view keeps its size.
+    tileSplitPanes(parent,
+                   joined = (if movedWithin: CocoaElement(Id(nil)) else: child))
+  if not oldSplit.isNil:
+    tileSplitPanes(oldSplit)
 
 proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   let pi = info(parent)
@@ -1292,6 +1385,8 @@ proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   if ci != nil:
     ci.parent = CocoaElement(Id(nil))
   refreshEnclosingOption(parent)
+  if isNativeSplit(pi):
+    tileSplitPanes(parent)
 
 proc optionAttributeChanged(node: CocoaElement; name: string; present: bool) =
   ## Keeps the menu item of an option shown in a select in step with the
