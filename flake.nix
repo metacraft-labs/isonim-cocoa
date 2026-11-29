@@ -27,8 +27,11 @@
               pkgs.just
             ]
             ++ pkgs.lib.optionals isDarwin [
-              # `tests/test_videotoolbox_round_trip.nim` (`just test-capture`)
-              # decodes the encoder's H.264 output with `ffmpeg` from PATH.
+              # The VideoToolbox suites (`just test-capture`) check the
+              # encoder's H.264 output with an independent decoder from PATH:
+              # `test_videotoolbox_round_trip` decodes it with `ffmpeg`,
+              # `test_videotoolbox_resize_lifecycle` reads its size with
+              # `ffprobe`. `repro.nim` declares the tools for its test edges.
               pkgs.ffmpeg-headless
 
               # iOS device deployment & Xcode project generation

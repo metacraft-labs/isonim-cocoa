@@ -195,6 +195,27 @@ package isonim_cocoa:
     "nim >=2.0"
     when defined(macosx):
       "clang"
+      # The external decoders the VideoToolbox tests check the encoder
+      # against, run from the test process through ``/bin/sh``. Their
+      # execute edges get this package's tools, so a decoder that is not
+      # declared here is not one the declared environment provides, and the
+      # test fails with exit status 127 wherever the host's ``PATH`` lacks
+      # it. A decoder independent of the framework under test is the point
+      # of these tests, so they do not decode with VideoToolbox instead.
+      # macOS only: off macOS each of the six tests is a placeholder that
+      # runs neither tool. The flake dev shell supplies both on Darwin
+      # (``ffmpeg-headless``).
+      #
+      # ``test_videotoolbox_resize_lifecycle`` reads the decoded frame size
+      # with ``ffprobe``:
+      "ffprobe"
+      # ``test_videotoolbox_round_trip`` decodes each frame with ``ffmpeg``,
+      # which is NOT declared yet: reprobuild's catalog defines ``ffmpeg``
+      # as the FFmpeg *libraries* (it anchors on ``libavcodec``), so
+      # ``"ffmpeg"`` here selects a library that path provisioning cannot
+      # realize and stops tool resolution for the whole package ("selects a
+      # library ... has no realization for it"). Declare it once the catalog
+      # names the ``ffmpeg`` executable.
     else:
       "gcc >=12"
     # ``just`` is declared because the ``Justfile`` recipes (``just build``,
