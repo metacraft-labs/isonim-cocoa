@@ -324,7 +324,37 @@ proc createTextNode*(r: UIKitRenderer; text: string): UIKitElement =
   if r.engine != nil:
     discard r.engine.registerNode(cast[int64](cast[pointer](result)))
 
+proc detachLogically(r: UIKitRenderer; child: UIKitElement) =
+  ## Removes `child` from its current parent's logical ``children`` list,
+  ## and from its Yoga parent when a layout engine is attached, and clears
+  ## its parent link. Inserting a node that is already attached *moves* it,
+  ## as in the DOM: "insert" first removes the node from its old parent
+  ## (https://dom.spec.whatwg.org/#concept-node-insert), and isonim's keyed
+  ## reconciler reorders rows by re-inserting them. Without this the node
+  ## would be listed twice (in the same parent) or in two parents,
+  ## ``nextSibling`` could cycle, and Yoga would abort on a child that still
+  ## has an owner. UIKit's ``addSubview:`` family already removes a view
+  ## from its old superview, so the callers re-add the view to the
+  ## hierarchy themselves.
+  let ci = uiInfo(child)
+  if ci == nil or ci.parent.isNil:
+    return
+  let oldParent = ci.parent
+  let oldInfo = uiInfo(oldParent)
+  if oldInfo != nil:
+    for i, c in oldInfo.children:
+      if pointer(c) == pointer(child):
+        oldInfo.children.delete(i)
+        break
+  ci.parent = UIKitElement(Id(nil))
+  if r.engine != nil:
+    r.engine.removeChild(cast[int64](cast[pointer](oldParent)),
+                         cast[int64](cast[pointer](child)))
+
 proc appendChild*(r: UIKitRenderer; parent, child: UIKitElement) =
+  ## Appends `child` as the last child of `parent`. A `child` that is
+  ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
+  r.detachLogically(child)
   uiAddSubview(Id(parent), Id(child))
   let pi = uiInfo(parent)
   let ci = uiInfo(child)
@@ -336,7 +366,21 @@ proc appendChild*(r: UIKitRenderer; parent, child: UIKitElement) =
     r.engine.addChild(cast[int64](cast[pointer](parent)),
                        cast[int64](cast[pointer](child)))
 
+proc nextSibling*(r: UIKitRenderer; node: UIKitElement): UIKitElement
+
 proc insertBefore*(r: UIKitRenderer; parent, child, reference: UIKitElement) =
+  ## Inserts `child` into `parent` immediately before `reference`; a nil
+  ## `reference`, or one that is not a child of `parent`, means "at the
+  ## end". A `child` that is already attached, to `parent` or elsewhere,
+  ## is moved (DOM semantics, see ``detachLogically``).
+  var reference = reference
+  if pointer(reference) == pointer(child):
+    # Inserting a node before itself leaves it where it is: the DOM
+    # replaces the reference by the node's next sibling
+    # (https://dom.spec.whatwg.org/#concept-node-pre-insert, step 4), and
+    # UIKit cannot position a view relative to itself.
+    reference = r.nextSibling(child)
+  r.detachLogically(child)
   let pi = uiInfo(parent)
   if pi != nil:
     var idx = pi.children.len
@@ -348,7 +392,18 @@ proc insertBefore*(r: UIKitRenderer; parent, child, reference: UIKitElement) =
     let ci = uiInfo(child)
     if ci != nil:
       ci.parent = parent
-  uiAddSubview(Id(parent), Id(child))
+  # Add to the UIView hierarchy at the same place. UIKit's own `subviews`
+  # order is visible: siblings are drawn in it (later ones on top) and
+  # hit-tested in reverse, so appending here put an inserted view in front
+  # of the sibling it belongs behind (for example the content a loading
+  # boundary swaps in for its fallback). A reference that is not one of
+  # `parent`'s subviews (nil, or a child UIKit does not hold as a subview)
+  # means "at the end", as in the DOM's `insertBefore`.
+  if not Id(reference).isNil and
+      pointer(uiSuperview(Id(reference))) == pointer(parent):
+    uiInsertSubviewBelow(Id(parent), Id(child), Id(reference))
+  else:
+    uiAddSubview(Id(parent), Id(child))
   if r.engine != nil:
     r.engine.insertChildBefore(cast[int64](cast[pointer](parent)),
                                 cast[int64](cast[pointer](child)),

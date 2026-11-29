@@ -37,6 +37,29 @@ proc uiAddSubview*(parent, child: Id) =
 proc uiRemoveFromSuperview*(view: Id) =
   msgSendVoid(view, sel("removeFromSuperview"))
 
+proc uiInsertSubviewBelow*(parent, child, sibling: Id) =
+  ## Adds `child` to `parent`'s subviews immediately before `sibling`
+  ## (`-[UIView insertSubview:belowSubview:]`). A view already in a
+  ## superview, `parent` or another, is moved. `sibling` must be a subview
+  ## of `parent`.
+  ## https://developer.apple.com/documentation/uikit/uiview/insertsubview(_:belowsubview:)
+  msgSendVoid(parent, sel("insertSubview:belowSubview:"), child, sibling)
+
+proc uiSuperview*(view: Id): Id =
+  ## `view.superview`, or nil when it is not in a view hierarchy.
+  msgSend(view, sel("superview"))
+
+proc uiSubviewCount*(view: Id): int =
+  ## The number of `view.subviews`.
+  let subs = msgSend(view, sel("subviews"))
+  if subs.isNil: 0
+  else: nsArrayCount(subs)
+
+proc uiSubviewAtIndex*(view: Id; index: int): Id =
+  ## `view.subviews[index]`: UIKit's own child order, back to front (later
+  ## subviews are drawn on top of, and hit-tested before, earlier ones).
+  nsArrayObjectAtIndex(msgSend(view, sel("subviews")), index)
+
 proc uiSetNeedsLayout*(view: Id) =
   ## Mark `view` as needing layout — UIKit will recompute frames on
   ## the next layout pass. Pair with `uiLayoutIfNeeded` to force an

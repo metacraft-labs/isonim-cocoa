@@ -115,7 +115,8 @@ just test-all             # everything above
 ```
 
 `UIKitRenderer` imports UIKit, which does not link for macOS, so its suites
-(IsoNim's loading boundary conformance suite over the UIKit `Loading`, in
+(`tests/test_uikit_renderer.nim`, and IsoNim's loading boundary conformance
+suite over the UIKit `Loading` in
 `tests/test_uikit_loading_boundary_conformance.nim`) run on the iOS
 simulator instead. `just test-ios-sim` calls `scripts/test-ios-sim.sh`,
 which:
