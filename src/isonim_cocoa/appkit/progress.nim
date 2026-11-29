@@ -3,6 +3,7 @@
 
 import std/[math, strutils]
 import nim_everywhere/time
+import isonim_cocoa/appkit/seam_clock
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
@@ -177,6 +178,13 @@ proc isBadgeHidden*(badge: Id): bool =
 # timer that `RunLoopPump` (`isonim_cocoa/run_loop_pump`) delivers from the
 # main `CFRunLoop`; a test installs a `FakeAsyncContext`
 # (`nim_everywhere/fake_time`) or IsoNim's `TestClock` and moves fake time.
+#
+# The visible toast's dismissal records the clock it was armed on
+# (`seam_clock`). If that clock is no longer in effect when the next toast
+# is shown (a test uninstalled it before the dismissal fired), the dismissal
+# could never fire and every later toast would wait behind it, so it is
+# re-armed on the clock in effect, for the toast's whole duration: the time
+# that passed on the old clock does not carry over to another clock.
 
 type
   ToastEntry = object
@@ -184,6 +192,8 @@ type
     message: string
     duration: cdouble
     dismissed: bool
+    dismissTimer: TimerHandle  # armed while the toast is visible
+    dismissClock: SeamClock    # the clock `dismissTimer` was armed on
 
   ToastManager* = ref object
     queue: seq[ToastEntry]
@@ -204,10 +214,24 @@ proc currentToastMessage*(mgr: ToastManager): string =
       return entry.message
   return ""
 
+const MaxToastDurationMs* = int(high(int32))
+  ## The longest a toast stays visible: 2^31 - 1 ms, about 24.8 days. A
+  ## longer (or infinite) duration is capped to it, so the millisecond count
+  ## always fits the timer seam and adding it to a clock's time cannot
+  ## overflow.
+
 proc durationMs(seconds: cdouble): int =
   ## A toast duration (seconds, as `NSTimeInterval`) in the seam's whole
-  ## milliseconds; a negative duration dismisses at the next timer turn.
-  max(0, int(round(seconds * 1000.0)))
+  ## milliseconds, rounded to the nearest (half away from zero). A negative
+  ## or NaN duration dismisses at the next timer turn; one above
+  ## `MaxToastDurationMs` is capped. Checked before the conversion to int,
+  ## which is undefined for NaN and for values out of range.
+  let ms = seconds * 1000.0
+  if ms.isNaN or ms <= 0.0:
+    return 0
+  if ms >= float64(MaxToastDurationMs):
+    return MaxToastDurationMs
+  int(round(ms))
 
 proc scheduleDismiss(mgr: ToastManager; entryIdx: int)
 
@@ -221,17 +245,31 @@ proc showNextQueued(mgr: ToastManager; afterIdx: int) =
 
 proc scheduleDismiss(mgr: ToastManager; entryIdx: int) =
   let dur = mgr.queue[entryIdx].duration
-  discard scheduleAt(durationMs(dur), proc() =
+  cancelTimer(mgr.queue[entryIdx].dismissTimer)
+  mgr.queue[entryIdx].dismissClock = currentSeamClock()
+  mgr.queue[entryIdx].dismissTimer = scheduleAt(durationMs(dur), proc() =
     if entryIdx < mgr.queue.len and not mgr.queue[entryIdx].dismissed:
       mgr.queue[entryIdx].dismissed = true
+      mgr.queue[entryIdx].dismissTimer = nil
       setHidden(mgr.queue[entryIdx].view, true)
       mgr.showNextQueued(entryIdx)
   )
+
+proc rearmStrandedDismissals(mgr: ToastManager) =
+  ## Re-arm the dismissal of each visible toast whose timer was armed on a
+  ## clock no longer in effect (see the section comment).
+  let now = currentSeamClock()
+  for i in 0 ..< mgr.queue.len:
+    let entry = mgr.queue[i]
+    if not entry.dismissed and entry.dismissTimer != nil and
+        entry.dismissClock != now:
+      mgr.scheduleDismiss(i)
 
 proc showToast*(mgr: ToastManager; message: string; duration: cdouble) =
   ## Create a toast overlay and dismiss it `duration` seconds after it
   ## becomes visible. Only one toast is visible at a time; later toasts
   ## queue behind, and a queued toast's timer starts when it is shown.
+  mgr.rearmStrandedDismissals()
   let view = allocInit("NSView")
   setWantsLayer(view)
 

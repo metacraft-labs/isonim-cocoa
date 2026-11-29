@@ -14,6 +14,18 @@ import nim_everywhere/[fake_time, time]
 import isonim/core/clock
 import isonim/testing/test_utils
 
+template onFakeTime(body: untyped) =
+  ## Run `body` with a fresh `FakeAsyncContext` installed as `ctx`, and
+  ## uninstall it however `body` ends, so a failing or raising test does not
+  ## leave fake time installed for the tests after it.
+  block:
+    let ctx {.inject.} = newFakeAsyncContext()
+    ctx.install()
+    try:
+      body
+    finally:
+      ctx.uninstall()
+
 # Ensure NSApplication exists (needed for delegate protocols to resolve)
 discard sharedApplication()
 
@@ -200,63 +212,51 @@ suite "Lifecycle - Timer-Driven Update":
     resetScheduler()
 
   test "fake-time scheduled callback updates view":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
+    onFakeTime:
+      let r = CocoaRenderer()
+      let label = r.createElement("span")
+      r.setTextContent(label, "waiting")
 
-    let r = CocoaRenderer()
-    let label = r.createElement("span")
-    r.setTextContent(label, "waiting")
+      # Schedule a callback at t=1s
+      discard scheduleAt(1000, proc() =
+        r.setTextContent(label, "timer fired")
+      )
 
-    # Schedule a callback at t=1s
-    discard scheduleAt(1000, proc() =
-      r.setTextContent(label, "timer fired")
-    )
+      # Not yet
+      check r.textContent(label) == "waiting"
 
-    # Not yet
-    check r.textContent(label) == "waiting"
-
-    # Advance to t=1s
-    ctx.advance(1000)
-    pumpRunLoop()
-    check r.textContent(label) == "timer fired"
-
-    ctx.uninstall()
+      # Advance to t=1s
+      ctx.advance(1000)
+      pumpRunLoop()
+      check r.textContent(label) == "timer fired"
 
   test "scheduleOnMainThread runs on installed fake time":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
+    onFakeTime:
+      var executed = false
+      scheduleOnMainThread(proc() = executed = true)
 
-    var executed = false
-    scheduleOnMainThread(proc() = executed = true)
-
-    # Callback is scheduled at t=0 via the clock, needs advance
-    check not executed
-    ctx.advance(0)
-    check executed
-
-    ctx.uninstall()
+      # Callback is scheduled at t=0 via the clock, needs advance
+      check not executed
+      ctx.advance(0)
+      check executed
 
   test "scheduleBatch runs in one drain on installed fake time":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
-
-    var order: seq[int] = @[]
-    var batch: seq[proc()] = @[]
-    batch.add(proc() = order.add(1))
-    batch.add(proc() = order.add(2))
-    scheduleBatch(batch)
-    scheduleOnMainThread(proc() =
-      order.add(3)
-      # Queued while the drain runs: served by the same drain.
-      scheduleOnMainThread(proc() = order.add(4)))
-    check order.len == 0
-    check pendingCallbackCount() == 3
-    ctx.runPending()
-    check order == @[1, 2, 3, 4]
-    check pendingCallbackCount() == 0
-    check ctx.scheduled.len == 0     # no stray drain left armed
-
-    ctx.uninstall()
+    onFakeTime:
+      var order: seq[int] = @[]
+      var batch: seq[proc()] = @[]
+      batch.add(proc() = order.add(1))
+      batch.add(proc() = order.add(2))
+      scheduleBatch(batch)
+      scheduleOnMainThread(proc() =
+        order.add(3)
+        # Queued while the drain runs: served by the same drain.
+        scheduleOnMainThread(proc() = order.add(4)))
+      check order.len == 0
+      check pendingCallbackCount() == 3
+      ctx.runPending()
+      check order == @[1, 2, 3, 4]
+      check pendingCallbackCount() == 0
+      check ctx.scheduled.len == 0     # no stray drain left armed
 
   test "scheduleOnMainThread runs on an installed IsoNim TestClock":
     let tc = newTestClock()
@@ -268,22 +268,72 @@ suite "Lifecycle - Timer-Driven Update":
       check executed)
 
   test "flushPendingCallbacks disarms the drain it served":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
+    onFakeTime:
+      var runs = 0
+      scheduleOnMainThread(proc() = inc runs)
+      flushPendingCallbacks()
+      check runs == 1
+      # The armed drain is cancelled: moving time runs nothing again, and a
+      # later callback arms a fresh drain.
+      ctx.advance(0)
+      check runs == 1
+      scheduleOnMainThread(proc() = inc runs)
+      ctx.advance(0)
+      check runs == 2
 
-    var runs = 0
-    scheduleOnMainThread(proc() = inc runs)
-    flushPendingCallbacks()
-    check runs == 1
-    # The armed drain is cancelled: moving time runs nothing again, and a
-    # later callback arms a fresh drain.
-    ctx.advance(0)
-    check runs == 1
-    scheduleOnMainThread(proc() = inc runs)
-    ctx.advance(0)
-    check runs == 2
+suite "Lifecycle - Scheduler across clocks":
+  setup:
+    resetScheduler()
 
-    ctx.uninstall()
+  test "a raising test body leaves no fake time installed":
+    expect ValueError:
+      onFakeTime:
+        raise newException(ValueError, "test body failed")
+    check currentFakeContext() == nil
+
+  test "a drain armed on a clock uninstalled before it fired is re-armed":
+    # The first callback arms the drain on fake time, which is uninstalled
+    # before it is moved: that drain never fires. The next callback must
+    # arm a drain on the clock in effect now, which serves both.
+    var order: seq[int] = @[]
+    onFakeTime:
+      scheduleOnMainThread(proc() = order.add(1))
+      check pendingCallbackCount() == 1
+    check order.len == 0
+    onFakeTime:
+      scheduleOnMainThread(proc() = order.add(2))
+      ctx.advance(0)
+      check order == @[1, 2]
+      check pendingCallbackCount() == 0
+      check ctx.scheduled.len == 0
+
+  test "a drain stranded on fake time is re-armed on the main run loop":
+    var executed: seq[int] = @[]
+    onFakeTime:
+      scheduleOnMainThread(proc() = executed.add(1))
+    let p = newRunLoopPump()
+    p.start()
+    try:
+      scheduleOnMainThread(proc() = executed.add(2))
+      let ran = runMainLoopFor(1.0, proc(): bool = executed.len == 2)
+      check executed == @[1, 2]
+      check ran < 1.0
+    finally:
+      p.stop()
+
+  test "a drain armed on an IsoNim TestClock that was removed is re-armed":
+    var executed: seq[int] = @[]
+    let tc = newTestClock()
+    withTestClock(tc, proc() =
+      scheduleOnMainThread(proc() = executed.add(1)))
+    onFakeTime:
+      scheduleOnMainThread(proc() = executed.add(2))
+      ctx.advance(0)
+      check executed == @[1, 2]
+    # The drain left on the TestClock was cancelled, not merely bypassed:
+    # moving that clock now runs nothing.
+    tc.advance(0)
+    check executed == @[1, 2]
 
 suite "Lifecycle - Scheduler on the main run loop":
   setup:

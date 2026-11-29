@@ -1,6 +1,7 @@
 ## Tests for Progress, Activity & Badges (M12).
 ## NSProgressIndicator, Badge, Toast, and snapshots.
 
+import std/math
 import unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
@@ -14,6 +15,18 @@ import nim_everywhere/fake_time
 import isonim/core/clock
 import isonim/testing/test_utils
 import isonim_cocoa/testing/snapshots
+
+template onFakeTime(body: untyped) =
+  ## Run `body` with a fresh `FakeAsyncContext` installed as `ctx`, and
+  ## uninstall it however `body` ends, so a failing or raising test does not
+  ## leave fake time installed for the tests after it.
+  block:
+    let ctx {.inject.} = newFakeAsyncContext()
+    ctx.install()
+    try:
+      body
+    finally:
+      ctx.uninstall()
 
 # The snapshot cases compare with the committed goldens in tests/golden/
 # (`goldenDir`'s default; the recipes run from the repository root).
@@ -158,28 +171,24 @@ suite "Toast - lifecycle":
     resetTree()
 
   test "toast visible then dismissed after duration":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
-    let mgr = newToastManager()
-    mgr.showToast("Hello", 3.0)
-    check mgr.visibleToastCount() == 1
-    check mgr.currentToastMessage() == "Hello"
-    # Advance past duration
-    ctx.advance(3000)
-    pumpRunLoop()
-    check mgr.visibleToastCount() == 0
-    ctx.uninstall()
+    onFakeTime:
+      let mgr = newToastManager()
+      mgr.showToast("Hello", 3.0)
+      check mgr.visibleToastCount() == 1
+      check mgr.currentToastMessage() == "Hello"
+      # Advance past duration
+      ctx.advance(3000)
+      pumpRunLoop()
+      check mgr.visibleToastCount() == 0
 
   test "toast stays visible until its whole duration has passed":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
-    let mgr = newToastManager()
-    mgr.showToast("Hello", 3.0)
-    ctx.advance(2999)
-    check mgr.visibleToastCount() == 1
-    ctx.advance(1)
-    check mgr.visibleToastCount() == 0
-    ctx.uninstall()
+    onFakeTime:
+      let mgr = newToastManager()
+      mgr.showToast("Hello", 3.0)
+      ctx.advance(2999)
+      check mgr.visibleToastCount() == 1
+      ctx.advance(1)
+      check mgr.visibleToastCount() == 0
 
   test "toast is dismissed on an installed IsoNim TestClock":
     let tc = newTestClock()
@@ -191,30 +200,96 @@ suite "Toast - lifecycle":
       tc.advance(1)
       check mgr.visibleToastCount() == 0)
 
+suite "Toast - duration":
+  setup:
+    resetTree()
+
+  test "a duration is rounded to the nearest millisecond, not truncated":
+    # 1.005 s is 1004.9999999999999 ms in binary floating point: rounding
+    # dismisses at 1005 ms, truncation would at 1004.
+    onFakeTime:
+      let mgr = newToastManager()
+      mgr.showToast("Rounded", 1.005)
+      ctx.advance(1004)
+      check mgr.visibleToastCount() == 1
+      ctx.advance(1)
+      check mgr.visibleToastCount() == 0
+    onFakeTime:
+      let mgr = newToastManager()
+      mgr.showToast("Half a millisecond up", 0.0015)  # 1.5 ms
+      ctx.advance(1)
+      check mgr.visibleToastCount() == 1
+      ctx.advance(1)
+      check mgr.visibleToastCount() == 0
+
+  test "a negative or NaN duration dismisses at the next timer turn":
+    for duration in [-1.0, -0.0004, NaN]:
+      onFakeTime:
+        let mgr = newToastManager()
+        mgr.showToast("Gone", duration)
+        check mgr.visibleToastCount() == 1
+        ctx.advance(0)
+        checkpoint("duration " & $duration)
+        check mgr.visibleToastCount() == 0
+
+  test "a huge or infinite duration is capped, not overflowed":
+    # Without the cap the conversion overflows (or wraps to a past time and
+    # dismisses at once). Capped at MaxToastDurationMs (about 24.8 days).
+    for duration in [Inf, 1e300, 1e12]:
+      onFakeTime:
+        let mgr = newToastManager()
+        mgr.showToast("Stays", duration)
+        ctx.advance(10 * 24 * 3600 * 1000)  # ten days
+        checkpoint("duration " & $duration)
+        check mgr.visibleToastCount() == 1
+        ctx.advance(MaxToastDurationMs)
+        check mgr.visibleToastCount() == 0
+
+suite "Toast - across clocks":
+  setup:
+    resetTree()
+
+  test "a dismissal armed on a clock uninstalled before it fired is re-armed":
+    # The first toast's dismissal is armed on fake time that is uninstalled
+    # before it is moved, so it would never fire and every later toast
+    # would wait behind it. Showing the next toast re-arms the visible
+    # one's dismissal, for its whole duration, on the clock in effect now.
+    let mgr = newToastManager()
+    onFakeTime:
+      mgr.showToast("First", 2.0)
+      ctx.advance(1000)
+    onFakeTime:
+      mgr.showToast("Second", 1.0)
+      check mgr.currentToastMessage() == "First"
+      ctx.advance(1999)
+      check mgr.currentToastMessage() == "First"
+      ctx.advance(1)
+      check mgr.currentToastMessage() == "Second"
+      ctx.advance(1000)
+      check mgr.visibleToastCount() == 0
+
 suite "Toast - queue":
   setup:
     resetTree()
 
   test "show 2 toasts, only 1 visible, second appears after first dismisses":
-    let ctx = newFakeAsyncContext()
-    ctx.install()
-    let mgr = newToastManager()
-    mgr.showToast("First", 2.0)
-    mgr.showToast("Second", 2.0)
-    # Only the first should be visible
-    check mgr.visibleToastCount() == 1
-    check mgr.currentToastMessage() == "First"
-    # Dismiss first
-    ctx.advance(2000)
-    pumpRunLoop()
-    # Second should now be visible
-    check mgr.visibleToastCount() == 1
-    check mgr.currentToastMessage() == "Second"
-    # Dismiss second
-    ctx.advance(2000)
-    pumpRunLoop()
-    check mgr.visibleToastCount() == 0
-    ctx.uninstall()
+    onFakeTime:
+      let mgr = newToastManager()
+      mgr.showToast("First", 2.0)
+      mgr.showToast("Second", 2.0)
+      # Only the first should be visible
+      check mgr.visibleToastCount() == 1
+      check mgr.currentToastMessage() == "First"
+      # Dismiss first
+      ctx.advance(2000)
+      pumpRunLoop()
+      # Second should now be visible
+      check mgr.visibleToastCount() == 1
+      check mgr.currentToastMessage() == "Second"
+      # Dismiss second
+      ctx.advance(2000)
+      pumpRunLoop()
+      check mgr.visibleToastCount() == 0
 
 # ===========================================================================
 # Snapshots

@@ -19,10 +19,17 @@
 ## `flushPendingCallbacks` drains at once, whatever the clock, and disarms
 ## the timer.
 ##
+## The drain records the clock it was armed on (`seam_clock`). A test that
+## uninstalls fake time, or a `TestClock`, before the drain fired leaves it
+## armed on a clock nothing will run; the next callback queued under another
+## clock cancels it and arms a drain on the clock in effect, which serves
+## the callbacks queued before as well.
+##
 ## https://developer.apple.com/documentation/corefoundation/cfrunloop
 
 import std/deques
 import nim_everywhere/time
+import isonim_cocoa/appkit/seam_clock
 
 # ---------------------------------------------------------------------------
 # Pending callback queue
@@ -32,6 +39,8 @@ var pendingCallbacks: Deque[proc()]
 var drainTimer: TimerHandle = nil
   ## The armed drain, or nil when none is armed. At most one is armed: the
   ## first callback queued after a drain arms it, later ones join the queue.
+var drainClock: SeamClock
+  ## The clock `drainTimer` was armed on.
 
 proc disarmDrain() =
   if drainTimer != nil:
@@ -49,7 +58,11 @@ proc flushPendingCallbacks*() =
   disarmDrain()
 
 proc armDrain() =
+  if drainTimer != nil and drainClock != currentSeamClock():
+    # Armed on a clock that is no longer in effect: it may never fire.
+    disarmDrain()
   if drainTimer == nil:
+    drainClock = currentSeamClock()
     # The timer fires only while it is still the armed one: every path that
     # replaces or clears `drainTimer` cancels it first.
     drainTimer = scheduleAt(0, proc() =
