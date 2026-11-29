@@ -119,29 +119,93 @@ suite "Snapshot - High-Level API":
   teardown:
     removeDir(testGoldenDir)
 
-  test "compareSnapshot creates golden on first run":
-    let view = allocInit("NSView")
-    setWantsLayer(view)
-    let result = compareSnapshot(view, "first_run", 100, 50)
-    check result.matched
-    check result.message.contains("created")
-    check fileExists(snapshotPath("first_run"))
-    release(view)
+  test "compareSnapshot fails when the golden is missing":
+    # A test run never creates its own golden: a golden made from the very
+    # capture it is compared with would match whatever the view draws.
+    let view = newNSButton("Missing")
+    let result = compareSnapshot(Id(view), "missing_golden", 100, 50)
+    check not result.matched
+    check result.message.contains("No golden file")
+    check result.message.contains("ISONIM_UPDATE_GOLDENS=1")
+    check not fileExists(snapshotPath("missing_golden"))
+    release(Id(view))
 
-  test "compareSnapshot matches on second run":
-    let view = allocInit("NSView")
-    setWantsLayer(view)
-    # First run creates golden
-    discard compareSnapshot(view, "second_run", 100, 50)
-    # Second run compares
-    let result = compareSnapshot(view, "second_run", 100, 50)
-    check result.matched
-    release(view)
+  test "update mode writes the golden, a normal run then compares with it":
+    let view = newNSButton("Update")
+    let saved = updateGoldens
+    updateGoldens = true
+    try:
+      let created = compareSnapshot(Id(view), "update_mode", 100, 50)
+      check created.matched
+      check created.message.contains("Golden file written")
+      check fileExists(snapshotPath("update_mode"))
+    finally:
+      updateGoldens = saved
+    check not updateGoldens
+    let compared = compareSnapshot(Id(view), "update_mode", 100, 50)
+    check compared.matched
+    check compared.message == "Exact match"
+    release(Id(view))
 
-  test "renderer element snapshot":
+  test "a normal run reports a changed view against its golden":
+    let view = newNSButton("Before")
+    let saved = updateGoldens
+    updateGoldens = true
+    try:
+      check compareSnapshot(Id(view), "changed_view", 100, 50).matched
+    finally:
+      updateGoldens = saved
+    setButtonTitle(view, "After")
+    let result = compareSnapshot(Id(view), "changed_view", 100, 50)
+    check not result.matched
+    release(Id(view))
+
+  test "renderer element snapshot differs from an empty view":
     resetTree()
     let r = CocoaRenderer()
     let btn = r.createElement("button")
     r.setTextContent(btn, "Test Button")
-    let result = compareSnapshot(Id(btn), "renderer_button", 150, 40)
-    check result.matched  # first run = creates golden
+    let png = captureViewToPng(Id(btn), 150, 40)
+    let img = decodePngRgba(png)
+    check img.width == 300
+    check img.height == 80
+    check img.distinctColourCount(limit = 2) == 2
+    check img.inkPixelCount(0, 0, img.width, img.height) > 0
+
+suite "Snapshot - committed goldens":
+  # The goldens live in tests/golden/ (the default `goldenDir`), relative to
+  # the repository root the recipes run from.
+  const committedGoldenDir = "tests/golden"
+
+  proc testSources(): string =
+    ## Every test suite's source, concatenated.
+    for path in walkFiles("tests/test_*.nim"):
+      result.add(readFile(path))
+      result.add('\n')
+
+  test "the golden directory holds goldens":
+    var count = 0
+    for _ in walkFiles(committedGoldenDir / "*.png"):
+      inc count
+    check count > 0
+
+  test "every golden is used by a test":
+    # A golden no test compares with checks nothing and goes stale. Each
+    # test names its golden as a string literal (`compareSnapshot(view,
+    # "name", ...)`), so the name in quotes must appear in a test source.
+    let sources = testSources()
+    for path in walkFiles(committedGoldenDir / "*.png"):
+      let name = splitFile(path).name
+      checkpoint("golden: " & path)
+      check sources.contains('"' & name & '"')
+
+  test "no golden is a single colour":
+    # A blank golden (one colour, typically fully transparent) matches any
+    # capture of a view that draws nothing, so its test cannot fail on a
+    # rendering regression of the view it names.
+    for path in walkFiles(committedGoldenDir / "*.png"):
+      checkpoint("golden: " & path)
+      let img = decodePngRgba(loadPng(path))
+      check img.width > 0
+      check img.height > 0
+      check img.distinctColourCount(limit = 2) == 2

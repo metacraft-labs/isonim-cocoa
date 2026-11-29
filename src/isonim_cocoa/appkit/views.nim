@@ -79,6 +79,25 @@ proc layer*(view: Id): Id =
 proc setNeedsDisplay*(view: Id) =
   msgSendVoidBool(view, sel("setNeedsDisplay:"), true)
 
+proc setLayerBackgroundColor*(view: Id; red, green, blue: cdouble;
+                              alpha: cdouble = 1.0) =
+  ## Fill `view`'s backing layer with an sRGB colour (components 0..1). The
+  ## view must be layer-backed (`setWantsLayer`); otherwise it has no layer
+  ## and this does nothing. A plain NSView draws nothing, so this is how a
+  ## container shows where layout put it.
+  ## https://developer.apple.com/documentation/quartzcore/calayer/backgroundcolor
+  {.emit: """
+  id layer = ((id(*)(id, SEL))objc_msgSend)((id)`view`, sel_registerName("layer"));
+  if (layer) {
+    id colour = ((id(*)(id, SEL, double, double, double, double))objc_msgSend)(
+      (id)objc_getClass("NSColor"),
+      sel_registerName("colorWithSRGBRed:green:blue:alpha:"),
+      `red`, `green`, `blue`, `alpha`);
+    void* cg = ((void*(*)(id, SEL))objc_msgSend)(colour, sel_registerName("CGColor"));
+    ((void(*)(id, SEL, void*))objc_msgSend)(layer, sel_registerName("setBackgroundColor:"), cg);
+  }
+  """.}
+
 # ---------------------------------------------------------------------------
 # NSTextField (labels and text input)
 # ---------------------------------------------------------------------------

@@ -17,6 +17,15 @@ proc approxEq(a, b: cdouble; tolerance: cdouble = 1.0): bool =
   ## Check if two doubles are approximately equal within tolerance.
   abs(a - b) <= tolerance
 
+proc checkFrame(view: Id; x, y, width, height: cdouble) =
+  ## `view`'s frame is exactly (x, y, width, height), in its superview's
+  ## coordinates (origin at the bottom left).
+  let f = frame(view)
+  check f.origin.x == x
+  check f.origin.y == y
+  check f.size.width == width
+  check f.size.height == height
+
 proc newContainerView(width, height: cdouble): Id =
   ## Create a root container with a fixed frame for layout testing.
   let view = allocInit("NSView")
@@ -110,7 +119,7 @@ suite "Auto Layout - Flex Layout":
   test "three children in row with gap":
     let stack = newStackContainer(330, 100, horizontal = true)
     setSpacing(stack, 10.0)
-    setDistribution(stack, 5)  # fill
+    setDistribution(stack, 0)  # fill
 
     var children: array[3, Id]
     for i in 0..2:
@@ -134,7 +143,7 @@ suite "Auto Layout - Flex Layout":
 
   test "flex children get roughly equal widths":
     let stack = newStackContainer(300, 100, horizontal = true)
-    setDistribution(stack, 5)  # fill
+    setDistribution(stack, 0)  # fill
     setSpacing(stack, 0.0)
 
     var children: array[3, Id]
@@ -162,7 +171,7 @@ suite "Auto Layout - Padding":
   test "stack view with padding offsets child":
     let stack = newStackContainer(200, 200, horizontal = false)
     setEdgeInsets(stack, 20, 20, 20, 20)
-    setDistribution(stack, 5)  # fill
+    setDistribution(stack, 0)  # fill
 
     let child = allocInit("NSView")
     setWantsLayer(child)
@@ -305,16 +314,28 @@ suite "Auto Layout - Snapshot: Flex Row":
 
   test "three equal-width children in a row":
     let stack = newStackContainer(300, 100, horizontal = true)
-    setDistribution(stack, 3)  # fillEqually
+    setDistribution(stack, 1)  # fillEqually
     setSpacing(stack, 0.0)
 
-    for i in 0..2:
+    # Red, green and blue children, each as tall as the row: fillEqually
+    # sets the widths, the height constraint the heights.
+    let colours = [(0.9, 0.2, 0.2), (0.2, 0.7, 0.3), (0.2, 0.4, 0.9)]
+    var children: seq[Id]
+    for (red, green, blue) in colours:
       let child = allocInit("NSView")
       setWantsLayer(child)
+      setLayerBackgroundColor(child, red, green, blue)
       disableAutoresizingMask(child)
       addArrangedSubview(stack, child)
+      setActive(constraintEqualToAnchor(heightAnchor(child),
+                                        heightAnchor(stack)), true)
+      children.add(child)
 
     layoutSubtreeIfNeeded(stack)
+
+    checkFrame(children[0], 0, 0, 100, 100)
+    checkFrame(children[1], 100, 0, 100, 100)
+    checkFrame(children[2], 200, 0, 100, 100)
 
     let snap = compareSnapshot(stack, "autolayout_flex_row",
                                 width = 300, height = 100,
@@ -328,40 +349,58 @@ suite "Auto Layout - Snapshot: Nested Layout":
   test "header + sidebar + content layout":
     # Outer vertical stack: header on top, body below
     let outer = newStackContainer(400, 300, horizontal = false)
-    setDistribution(outer, 5)  # fill
+    setDistribution(outer, 0)  # fill
     setSpacing(outer, 0.0)
 
-    # Header: fixed height
+    # Header: fixed height, as wide as the outer stack
     let header = allocInit("NSView")
     setWantsLayer(header)
+    setLayerBackgroundColor(header, 0.15, 0.2, 0.45)
     disableAutoresizingMask(header)
     let hc = constraintEqualToConstant(heightAnchor(header), 50.0)
     setActive(hc, true)
     addArrangedSubview(outer, header)
+    setActive(constraintEqualToAnchor(widthAnchor(header),
+                                      widthAnchor(outer)), true)
 
-    # Body: horizontal stack with sidebar + content
+    # Body: horizontal stack with sidebar + content, as wide as the outer
+    # stack; the fill distribution gives it the height the header leaves.
     let body = newStackContainer(400, 250, horizontal = true)
     disableAutoresizingMask(Id(body))
-    setDistribution(body, 5)  # fill
+    setDistribution(body, 0)  # fill
     setSpacing(body, 0.0)
 
-    # Sidebar: fixed width
+    # Sidebar: fixed width, as tall as the body
     let sidebar = allocInit("NSView")
     setWantsLayer(sidebar)
+    setLayerBackgroundColor(sidebar, 0.75, 0.78, 0.82)
     disableAutoresizingMask(sidebar)
     let swc = constraintEqualToConstant(widthAnchor(sidebar), 100.0)
     setActive(swc, true)
     addArrangedSubview(body, sidebar)
+    setActive(constraintEqualToAnchor(heightAnchor(sidebar),
+                                      heightAnchor(body)), true)
 
     # Content: fills remaining space
     let content = allocInit("NSView")
     setWantsLayer(content)
+    setLayerBackgroundColor(content, 0.98, 0.95, 0.85)
     disableAutoresizingMask(content)
     addArrangedSubview(body, content)
+    setActive(constraintEqualToAnchor(heightAnchor(content),
+                                      heightAnchor(body)), true)
 
     addArrangedSubview(outer, Id(body))
+    setActive(constraintEqualToAnchor(widthAnchor(body),
+                                      widthAnchor(outer)), true)
 
     layoutSubtreeIfNeeded(outer)
+
+    # Frames in each superview's coordinates (origin at the bottom left).
+    checkFrame(header, 0, 250, 400, 50)
+    checkFrame(body, 0, 0, 400, 250)
+    checkFrame(sidebar, 0, 0, 100, 250)
+    checkFrame(content, 100, 0, 300, 250)
 
     let snap = compareSnapshot(outer, "autolayout_nested_layout",
                                 width = 400, height = 300,

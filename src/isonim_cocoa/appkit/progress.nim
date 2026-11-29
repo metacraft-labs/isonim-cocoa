@@ -111,6 +111,18 @@ proc newBadge*(count: int = 0): Id =
     (id)objc_getClass("NSColor"), sel_registerName("whiteColor"));
   ((void(*)(id, SEL, id))objc_msgSend)((id)`label`, sel_registerName("setTextColor:"), whiteColor);
   """.}
+  # The label covers the whole badge and follows its size: without a frame
+  # (it starts at 0 x 0) the count is never drawn, only the red pill.
+  # Autoresizing (width and height sizable) keeps it at the badge's size
+  # whenever the caller sets the badge's frame; the text is centred
+  # horizontally (NSTextAlignmentCenter = 1 on macOS).
+  # https://developer.apple.com/documentation/appkit/nsview/autoresizingmask-swift.struct
+  {.emit: """
+  ((void(*)(id, SEL, unsigned long))objc_msgSend)((id)`label`,
+    sel_registerName("setAutoresizingMask:"), 2UL | 16UL);
+  ((void(*)(id, SEL, long))objc_msgSend)((id)`label`,
+    sel_registerName("setAlignment:"), 1L);
+  """.}
   addSubview(result, label)
 
   # Set initial count

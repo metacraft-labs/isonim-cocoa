@@ -147,15 +147,18 @@ suite "NSSplitView":
     splitViewSetPosition(sv, 150.0, 0)
     # Force layout
     msgSendVoid(sv, sel("layoutSubtreeIfNeeded"))
-    # Verify we can read back frames after setting position
-    # Without a window, NSSplitView may not fully layout subviews,
-    # so we verify the API works and returns non-negative frames.
+    # The divider is at 150 pt: the first pane is 150 pt wide, and the two
+    # panes and the divider fill the 400 pt split view, side by side.
+    let thickness = splitViewDividerThickness(sv)
+    check thickness > 0.0
     let f1 = splitViewSubviewFrame(sv, 0)
     let f2 = splitViewSubviewFrame(sv, 1)
-    check f1.size.width >= 0.0
-    check f2.size.width >= 0.0
-    # The total width should not exceed the split view frame width
-    check f1.size.width + f2.size.width <= 410.0  # 400 + divider
+    check f1.origin.x == 0.0
+    check f1.size.width == 150.0
+    check f2.origin.x == 150.0 + thickness
+    check f2.size.width == 400.0 - 150.0 - thickness
+    check f1.size.height == 200.0
+    check f2.size.height == 200.0
     release(sv)
 
   test "collapse: set position to 0, first subview has zero width":
@@ -169,8 +172,12 @@ suite "NSSplitView":
     splitViewAddSubview(sv, v2)
     splitViewSetPosition(sv, 0.0, 0)
     msgSendVoid(sv, sel("layoutSubtreeIfNeeded"))
+    # The first pane collapses; the second takes the rest of the width.
+    let thickness = splitViewDividerThickness(sv)
     let f1 = splitViewSubviewFrame(sv, 0)
-    check f1.size.width <= 1.0  # effectively zero or collapsed
+    let f2 = splitViewSubviewFrame(sv, 1)
+    check f1.size.width == 0.0
+    check f2.size.width == 400.0 - thickness
     release(sv)
 
 # ===========================================================================
@@ -352,14 +359,41 @@ suite "Navigation snapshots":
   test "split view 30/70 snapshot":
     let sv = newNSSplitView(vertical = true)
     setViewFrame(sv, 0.0, 0.0, 300.0, 200.0)
+    # A red and a blue pane, so the capture shows where each one ends.
     let v1 = allocInit("NSView")
     let v2 = allocInit("NSView")
     setWantsLayer(v1)
     setWantsLayer(v2)
+    setLayerBackgroundColor(v1, 0.9, 0.2, 0.2)
+    setLayerBackgroundColor(v2, 0.2, 0.4, 0.9)
     splitViewAddSubview(sv, v1)
     splitViewAddSubview(sv, v2)
     splitViewSetPosition(sv, 90.0, 0)  # 30% of 300
     msgSendVoid(sv, sel("layoutSubtreeIfNeeded"))
+    let thickness = splitViewDividerThickness(sv)
+    check splitViewSubviewFrame(sv, 0).size.width == 90.0
+    check splitViewSubviewFrame(sv, 1).size.width == 300.0 - 90.0 - thickness
     let result = compareSnapshot(sv, "splitview_30_70", 300, 200)
     check result.matched
+    # The capture shows the panes and the divider where the frames say, at
+    # 2 px per point: red up to 90 pt, the divider for `thickness` points,
+    # then blue to the right edge. Checked along the middle row.
+    let img = decodePngRgba(captureViewToPng(sv, 300, 200))
+    let row = img.height div 2
+    proc isRed(x: int): bool =
+      let p = img.pixel(x, row)
+      p.a == 255 and p.r >= 180 and p.b <= 100
+    proc isBlue(x: int): bool =
+      let p = img.pixel(x, row)
+      p.a == 255 and p.b >= 180 and p.r <= 100
+    let dividerStart = 180
+    let dividerEnd = 180 + int(thickness * 2.0)  # first blue column
+    check isRed(0)
+    check isRed(dividerStart - 1)
+    for x in dividerStart ..< dividerEnd:
+      checkpoint("divider column " & $x)
+      check not isRed(x)
+      check not isBlue(x)
+    check isBlue(dividerEnd)
+    check isBlue(img.width - 1)
     release(sv)

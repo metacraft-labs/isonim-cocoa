@@ -47,6 +47,15 @@ var goldenDir* = "tests/golden"
 # Justfile recipes run from the repository root, where `build/` is ignored.
 var actualDir* = "build/snapshot-actual"
 
+const UpdateGoldensEnvVar* = "ISONIM_UPDATE_GOLDENS"
+  ## Set to `1` in the environment to (re)write golden files instead of
+  ## comparing with them (`just snapshot-update`).
+
+var updateGoldens* = getEnv(UpdateGoldensEnvVar) == "1"
+  ## Whether `compareSnapshot` writes each capture as its golden file (and
+  ## reports a match) instead of comparing. Off in a test run, so a missing
+  ## golden fails there; read once from `ISONIM_UPDATE_GOLDENS`.
+
 type
   SnapshotResult* = object
     matched*: bool
@@ -337,16 +346,39 @@ proc compareSnapshot*(view: Id; name: string;
                        width: int = 200; height: int = 100;
                        tolerance: float64 = 0.0): SnapshotResult =
   ## Capture `view` and compare it with the golden file `name`. A missing
-  ## golden is created and counts as a match. On a mismatch the capture is
-  ## also written to `actualPath(name)` and the message names both files;
-  ## the comparison itself is unchanged.
-  let actual = captureViewToPng(view, width, height)
+  ## golden is a mismatch: a test run never creates its own golden, which
+  ## would only compare the capture with itself. In update mode
+  ## (`updateGoldens`, `ISONIM_UPDATE_GOLDENS=1`) the capture is written as
+  ## the golden instead and counts as a match; inspect every written file
+  ## before committing it. On a mismatch the capture is also written to
+  ## `actualPath(name)` and the message names both files. A binary linked
+  ## against another SDK than `GoldenMacosSdk` gets a mismatch that says so.
   let path = snapshotPath(name)
+  # Goldens are drawings made by a binary linked against `GoldenMacosSdk`;
+  # neither comparing with them nor rewriting them means anything from a
+  # binary linked against another SDK.
+  let sdkMismatch = goldenSdkMismatch()
+  if sdkMismatch.len > 0:
+    return SnapshotResult(matched: false,
+      message: "Snapshot '" & name & "' not compared: " & sdkMismatch)
 
-  if not fileExists(path):
+  let actual = captureViewToPng(view, width, height)
+
+  if updateGoldens:
+    if actual.len == 0:
+      return SnapshotResult(matched: false,
+        message: "Failed to capture snapshot; golden not written: " & path)
     savePng(actual, path)
     return SnapshotResult(matched: true,
-      message: "Golden file created: " & path)
+      message: "Golden file written: " & path)
+
+  if not fileExists(path):
+    if actual.len > 0:
+      savePng(actual, actualPath(name))
+    return SnapshotResult(matched: false,
+      message: "No golden file " & path & ". Inspect the capture at " &
+        actualPath(name) & " and, if it is right, create the golden with " &
+        UpdateGoldensEnvVar & "=1 (`just snapshot-update`).")
 
   let expected = loadPng(path)
   result = comparePngBytes(actual, expected, tolerance)

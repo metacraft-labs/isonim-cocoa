@@ -1,6 +1,5 @@
 ## Tests for NSTextView, NSSecureTextField, NSSearchField (M8).
 
-import std/os
 import unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
@@ -10,9 +9,9 @@ import isonim_cocoa/appkit/textcontrols
 import isonim_cocoa/renderer
 import isonim_cocoa/testing/snapshots
 
-# Use temp dir for snapshot golden files
-let testGoldenDir = getTempDir() / "isonim_cocoa_textcontrols_test"
-goldenDir = testGoldenDir
+# The snapshot cases compare with the committed goldens in tests/golden/
+# (`goldenDir`'s default; the recipes run from the repository root).
+# A missing golden fails; `just snapshot-update` writes them.
 
 suite "NSTextView - create and text":
   test "create NSTextView, set text, read back":
@@ -158,11 +157,7 @@ suite "Renderer - textarea and search":
 
 suite "Snapshot - textarea":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "render textarea snapshot":
     let scroll = newNSTextView(300, 100)
@@ -170,21 +165,17 @@ suite "Snapshot - textarea":
     setTextViewString(tv, "Multiline\ntext\ncontent")
 
     let result = compareSnapshot(scroll, "textarea", 300, 100)
-    check result.matched  # first run = creates golden
+    check result.matched
     release(scroll)
 
 suite "Snapshot - search field":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "render search field snapshot":
     let sf = newNSSearchField("Search...")
     nim_view_set_frame(sf, 0, 0, 200, 30)
 
     let result = compareSnapshot(sf, "search_field", 200, 30)
-    check result.matched  # first run = creates golden
+    check result.matched
     release(sf)

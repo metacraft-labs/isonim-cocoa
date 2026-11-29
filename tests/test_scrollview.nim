@@ -1,6 +1,6 @@
 ## Tests for NSScrollView and NSTableView (M7).
 
-import std/[os, times]
+import std/times
 import unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
@@ -12,9 +12,9 @@ import isonim_cocoa/renderer
 import isonim_cocoa/testing/main_run_loop
 import isonim_cocoa/testing/snapshots
 
-# Use temp dir for snapshot golden files
-let testGoldenDir = getTempDir() / "isonim_cocoa_scrollview_test"
-goldenDir = testGoldenDir
+# The snapshot cases compare with the committed goldens in tests/golden/
+# (`goldenDir`'s default; the recipes run from the repository root).
+# A missing golden fails; `just snapshot-update` writes them.
 
 suite "NSScrollView - properties":
   test "create NSScrollView and set documentView":
@@ -269,22 +269,28 @@ suite "NSTableView - performance":
 
 suite "NSScrollView - snapshot":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "render scroll view snapshot":
     let scroll = newNSScrollView()
     setFrame(scroll, 0, 0, 200, 100)
     setHasVerticalScroller(scroll, true)
 
+    # The document is four times the height of the scroll view and carries
+    # a line of text at each end, so the capture shows which part of it is
+    # visible: an empty document view draws nothing, and the overlay
+    # scroller is not drawn while nothing scrolls.
     let docView = allocInit("NSView")
     setWantsLayer(docView)
     setFrame(docView, 0, 0, 200, 400)
+    let topLine = newNSLabel("Top of the document")
+    setFrame(topLine, 8, 370, 184, 22)
+    addSubview(docView, topLine)
+    let bottomLine = newNSLabel("Bottom of the document")
+    setFrame(bottomLine, 8, 8, 184, 22)
+    addSubview(docView, bottomLine)
     setDocumentView(scroll, docView)
 
     let result = compareSnapshot(scroll, "scroll_view", 200, 100)
-    check result.matched  # first run = creates golden
+    check result.matched
     release(scroll)

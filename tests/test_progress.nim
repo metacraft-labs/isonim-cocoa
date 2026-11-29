@@ -1,7 +1,6 @@
 ## Tests for Progress, Activity & Badges (M12).
 ## NSProgressIndicator, Badge, Toast, and snapshots.
 
-import std/os
 import unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
@@ -16,9 +15,9 @@ import isonim/core/clock
 import isonim/testing/test_utils
 import isonim_cocoa/testing/snapshots
 
-# Use temp dir for snapshot golden files
-let testGoldenDir = getTempDir() / "isonim_cocoa_progress_test"
-goldenDir = testGoldenDir
+# The snapshot cases compare with the committed goldens in tests/golden/
+# (`goldenDir`'s default; the recipes run from the repository root).
+# A missing golden fails; `just snapshot-update` writes them.
 
 # ===========================================================================
 # NSProgressIndicator (determinate)
@@ -223,11 +222,7 @@ suite "Toast - queue":
 
 suite "Snapshot - progress bar":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "progress at 0%":
     let p = newNSProgressIndicator()
@@ -255,11 +250,23 @@ suite "Snapshot - progress bar":
 
 suite "Snapshot - badge":
   setup:
-    createDir(testGoldenDir)
     resetTree()
 
-  teardown:
-    removeDir(testGoldenDir)
+  test "badge capture draws its count in white":
+    # The count is white text on the red pill. Count opaque near-white
+    # pixels: a badge whose label is not laid out over the pill draws none.
+    proc whitePixels(count: int): int =
+      let b = newBadge(count)
+      nim_view_set_frame(b, 0, 0, 30, 20)
+      let img = decodePngRgba(captureViewToPng(b, 30, 20))
+      for y in 0 ..< img.height:
+        for x in 0 ..< img.width:
+          let p = img.pixel(x, y)
+          if p.a == 255 and p.r >= 230 and p.g >= 230 and p.b >= 230:
+            inc result
+      release(b)
+    check whitePixels(3) >= 10
+    check whitePixels(8) >= 10
 
   test "badge count 3":
     let b = newBadge(3)
@@ -269,10 +276,15 @@ suite "Snapshot - badge":
     release(b)
 
   test "badge count 0 (hidden)":
+    # A hidden badge draws nothing, which a golden cannot show better than
+    # a direct check: every pixel of the capture is fully transparent.
     let b = newBadge(0)
     nim_view_set_frame(b, 0, 0, 30, 20)
-    let result = compareSnapshot(b, "badge_hidden", 30, 20)
-    check result.matched
+    let img = decodePngRgba(captureViewToPng(b, 30, 20))
+    check img.width == 60
+    check img.height == 40
+    check img.distinctColourCount == 1
+    check img.pixel(0, 0) == (r: 0'u8, g: 0'u8, b: 0'u8, a: 0'u8)
     release(b)
 
   test "badge count 99+":

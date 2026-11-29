@@ -103,8 +103,8 @@ test-no-legacy-apis:
 # lifecycle, media, navigation containers, progress, scroll and table views,
 # selection controls and text controls. Each drives real AppKit objects
 # through the `isonim_cocoa/appkit/*` bindings and the renderer; the
-# autolayout, dialogs and navigation suites also compare snapshots with the
-# goldens in `tests/golden/`.
+# autolayout, dialogs, navigation, progress, scroll view, selection and text
+# control suites also compare snapshots with the goldens in `tests/golden/`.
 test-bindings:
     for stem in \
         test_accessibility \
@@ -145,7 +145,7 @@ test-capture:
 test-cross:
     nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
 
-# Render all branded scenario snapshots (creates/compares golden files)
+# Render all branded scenario snapshots and compare them with their goldens
 test-scenarios:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
@@ -484,10 +484,15 @@ test-device: xcode-generate
 # Visual snapshot management
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Update all golden snapshots (run after intentional visual changes)
+# Rewrite the golden snapshots in tests/golden/ from fresh captures (run
+# after an intentional visual change, inside the dev shell). With
+# ISONIM_UPDATE_GOLDENS=1 every snapshot comparison writes its capture as the
+# golden instead of comparing; a normal test run never creates a golden, and a
+# missing one fails. Inspect every rewritten file (`git diff --stat
+# tests/golden`, then look at each image) before committing it. A golden no
+# test uses any more is not removed here: `test_snapshots` fails naming it.
 snapshot-update:
-    rm -rf tests/golden/*.png
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
+    ISONIM_UPDATE_GOLDENS=1 just test-bindings test-cross test-scenarios
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Clean

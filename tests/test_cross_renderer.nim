@@ -15,7 +15,9 @@ import isonim/testing/mock_dom
 import isonim/core/[signals, computation, owner]
 
 # CocoaRenderer
+import isonim/layout/layout_engine
 import isonim_cocoa/renderer
+import isonim_cocoa/objc_runtime
 import isonim_cocoa/testing/snapshots
 
 # ============================================================================
@@ -514,6 +516,56 @@ suite "Integration: task manager demo":
 
       dispose()
 
+# ============================================================================
+# Layout for the task manager snapshots
+# ============================================================================
+#
+# CocoaRenderer leaves the frames of a container's children to a layout
+# engine (the apps run Yoga), so the bare tree `createTaskManager` builds has
+# zero-size views and captures as a blank image. The snapshot test lays the
+# tree out with IsoNim's Yoga engine first, as the scenario snapshots do:
+# every container a column, every text element one line tall (an empty list
+# takes no room).
+
+const
+  TaskManagerW = 400.0
+  TaskManagerH = 300.0
+  LineHeight = 22.0
+
+proc layOutTaskManager(cr: CocoaRenderer; root: CocoaElement) =
+  ## Give every view in `root`'s subtree a Yoga-computed frame.
+  let engine = newLayoutEngine()
+  proc handle(node: CocoaElement): int64 = cast[int64](Id(node))
+  proc mirror(node: CocoaElement) =
+    discard engine.registerNode(handle(node))
+    let count = cr.childCount(node)
+    if count == 0 and cr.textContent(node).len > 0:
+      engine.setLayoutStyle(handle(node), "height", $LineHeight)
+    elif count > 0:
+      engine.setLayoutStyle(handle(node), "flex-direction", "column")
+      engine.setLayoutStyle(handle(node), "gap", "4")
+    for i in 0 ..< count:
+      let child = cr.nthChild(node, i)
+      mirror(child)
+      engine.addChild(handle(node), handle(child))
+  mirror(root)
+  engine.setLayoutStyle(handle(root), "width", $TaskManagerW)
+  engine.setLayoutStyle(handle(root), "height", $TaskManagerH)
+  engine.setLayoutStyle(handle(root), "padding", "12")
+  engine.setLayoutStyle(handle(root), "gap", "10")
+  # Yoga owns the frames: keep the list (an NSStackView) from arranging its
+  # rows over them when the capture lays the tree out.
+  cr.setExternallyLaidOut(root)
+  engine.calculateLayout(TaskManagerW, TaskManagerH)
+  let setFrameSel = sel("setFrame:")
+  for (h, layout) in engine.allLayoutsFlipped(TaskManagerH):
+    let rect = CGRect(
+      origin: CGPoint(x: CGFloat(layout.x), y: CGFloat(layout.y)),
+      size: CGSize(width: CGFloat(layout.width),
+                   height: CGFloat(layout.height)))
+    msgSendVoidCGRect(Id(cast[pointer](h)), setFrameSel, rect)
+  engine.freeAll()
+
 suite "Snapshot: task manager":
   setup:
     resetTree()
@@ -522,10 +574,19 @@ suite "Snapshot: task manager":
     createRoot proc(dispose: proc()) =
       let cr = CocoaRenderer()
       let tm = createTaskManager[CocoaRenderer, CocoaElement](cr)
+      var captures: seq[seq[byte]]
+
+      proc snapshot(name: string): bool =
+        layOutTaskManager(cr, tm.root)
+        captures.add(captureViewToPng(Id(tm.root), int(TaskManagerW),
+                                      int(TaskManagerH)))
+        let res = compareSnapshot(Id(tm.root), name, int(TaskManagerW),
+                                  int(TaskManagerH))
+        checkpoint(name & ": " & res.message)
+        res.matched
 
       # Snapshot 1: empty state
-      let snap1 = compareSnapshot(Id(tm.root), "task_manager_empty", 400, 300)
-      check snap1.matched
+      check snapshot("task_manager_empty")
 
       # Add tasks
       tm.addTask("Design API")
@@ -533,23 +594,28 @@ suite "Snapshot: task manager":
       tm.addTask("Deploy")
 
       # Snapshot 2: with 3 tasks
-      let snap2 = compareSnapshot(Id(tm.root), "task_manager_3_tasks", 400, 300)
-      check snap2.matched
+      check snapshot("task_manager_3_tasks")
 
       # Toggle and filter
       tm.toggleTask(0)
       tm.setFilter("active")
 
       # Snapshot 3: filtered to active only
-      let snap3 = compareSnapshot(Id(tm.root), "task_manager_active_filter", 400, 300)
-      check snap3.matched
+      check snapshot("task_manager_active_filter")
 
       # Clear completed, show all
       tm.setFilter("all")
       tm.clearCompleted()
 
       # Snapshot 4: after clearing completed
-      let snap4 = compareSnapshot(Id(tm.root), "task_manager_after_clear", 400, 300)
-      check snap4.matched
+      check snapshot("task_manager_after_clear")
+
+      # Four different states draw four different images.
+      check captures.len == 4
+      for i in 0 ..< captures.len:
+        check captures[i].len > 0
+        for j in i + 1 ..< captures.len:
+          checkpoint("captures " & $i & " and " & $j)
+          check captures[i] != captures[j]
 
       dispose()

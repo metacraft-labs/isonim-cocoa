@@ -90,8 +90,14 @@ proc newNSSplitView*(vertical: bool = true): Id =
   msgSendVoidBool(result, sel("setVertical:"), vertical)
 
 proc splitViewAddSubview*(sv: Id; view: Id) =
-  ## Add a subview to the split view.
+  ## Add a subview (a pane) to the split view and share the split view's
+  ## size out among its panes. A view made with `init` is 0 x 0, and
+  ## outside a window NSSplitView does not resize its panes by itself, so
+  ## without `adjustSubviews` every pane stayed 0 pt wide and
+  ## `splitViewSetPosition` had nothing to move.
+  ## https://developer.apple.com/documentation/appkit/nssplitview/adjustsubviews()
   addSubview(sv, view)
+  msgSendVoid(sv, sel("adjustSubviews"))
 
 proc splitViewSubviewCount*(sv: Id): int =
   ## Number of subviews in the split view.
@@ -105,6 +111,11 @@ proc splitViewIsVertical*(sv: Id): bool =
 proc splitViewSetPosition*(sv: Id; position: cdouble; dividerIndex: int) =
   ## Set the position of a divider.
   msgSendVoid(sv, sel("setPosition:ofDividerAtIndex:"), position, clong(dividerIndex))
+
+proc splitViewDividerThickness*(sv: Id): cdouble =
+  ## The thickness of the split view's dividers, in points (it depends on
+  ## the divider style).
+  msgSendFloat(sv, sel("dividerThickness"))
 
 proc splitViewSubviewFrame*(sv: Id; idx: int): CGRect =
   ## Get the frame of the subview at the given index.

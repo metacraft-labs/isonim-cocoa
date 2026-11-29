@@ -1,7 +1,6 @@
 ## Tests for NSSwitch, NSSlider, NSPopUpButton, NSSegmentedControl,
 ## NSDatePicker, NSStepper (M9).
 
-import std/os
 import unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/foundation
@@ -11,9 +10,9 @@ import isonim_cocoa/appkit/textcontrols
 import isonim_cocoa/renderer
 import isonim_cocoa/testing/snapshots
 
-# Use temp dir for snapshot golden files
-let testGoldenDir = getTempDir() / "isonim_cocoa_selcontrols_test"
-goldenDir = testGoldenDir
+# The snapshot cases compare with the committed goldens in tests/golden/
+# (`goldenDir`'s default; the recipes run from the repository root).
+# A missing golden fails; `just snapshot-update` writes them.
 
 # ===========================================================================
 # NSSwitch
@@ -315,11 +314,7 @@ suite "Renderer - selection controls":
 
 suite "Snapshot - selection controls default state":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "switch default snapshot":
     let sw = newNSSwitch()
@@ -337,11 +332,7 @@ suite "Snapshot - selection controls default state":
 
 suite "Snapshot - selection controls active state":
   setup:
-    createDir(testGoldenDir)
     resetTree()
-
-  teardown:
-    removeDir(testGoldenDir)
 
   test "switch on snapshot":
     let sw = newNSSwitch()

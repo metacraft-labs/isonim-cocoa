@@ -8,8 +8,8 @@
 ## After rendering, computed frames are applied to every NSView so that
 ## snapshot captures produce real pixels instead of blank images.
 ##
-## First run creates golden files in tests/golden/.
-## Subsequent runs compare against them.
+## Compares against the committed goldens in tests/golden/; a missing
+## golden fails (`just snapshot-update` writes them).
 ##
 ## Run with:
 ##   nim c -r --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim

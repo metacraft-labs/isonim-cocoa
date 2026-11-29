@@ -194,13 +194,15 @@ proc setAlignment*(stackView: Id; alignment: clong) =
   msgSendVoid(stackView, sel("setAlignment:"), alignment)
 
 proc setDistribution*(stackView: Id; distribution: clong) =
-  ## NSStackViewDistribution:
-  ##   0 = gravityAreas
-  ##   1 = equalCentering
-  ##   2 = equalSpacing
-  ##   3 = fillEqually
-  ##   4 = fillProportionally
-  ##   5 = fill
+  ## NSStackViewDistribution (AppKit's `NSStackView.h`):
+  ##   -1 = gravityAreas (the default)
+  ##    0 = fill
+  ##    1 = fillEqually
+  ##    2 = fillProportionally
+  ##    3 = equalSpacing
+  ##    4 = equalCentering
+  ## (UIKit's UIStackViewDistribution numbers the same cases differently.)
+  ## https://developer.apple.com/documentation/appkit/nsstackview/distribution-swift.enum
   msgSendVoid(stackView, sel("setDistribution:"), distribution)
 
 # ---------------------------------------------------------------------------
