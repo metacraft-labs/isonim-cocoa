@@ -149,11 +149,24 @@ test-cross:
 test-scenarios:
     nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
+# Run the UIKit renderer suites on the iOS simulator: IsoNim's loading
+# boundary conformance suite over the UIKit `Loading`. It imports UIKit, so
+# it cannot link for macOS: `scripts/test-ios-sim.sh` cross-compiles each
+# suite as an iOS simulator executable with Xcode's clang and runs it with
+# `xcrun simctl spawn` on an available iPhone simulator (booting it, and
+# shutting it down afterwards, if it was shut down; `IOS_SIM_DEVICE=<udid or
+# name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
+# fails the recipe. Runs inside or outside the dev shell.
+test-ios-sim:
+    scripts/test-ios-sim.sh tests/test_uikit_loading_boundary_conformance.nim
+
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
 
-# Run all tests including cross-renderer and scenarios
-test-all: test test-cross test-scenarios
+# Run all tests including cross-renderer, scenarios and the UIKit suites on
+# the iOS simulator (macOS with Xcode and an iOS simulator runtime only; the
+# CI legs run the `test` recipes, see `.github/workflows/ci.yml`)
+test-all: test test-cross test-scenarios test-ios-sim
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Task-app demo (canonical home in isonim-examples since EX-M5)

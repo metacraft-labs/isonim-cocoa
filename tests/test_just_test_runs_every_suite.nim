@@ -13,15 +13,18 @@
 ##   1. `just --dry-run test` prints each command of `test` and of its
 ##      dependencies, transitively, without running them.
 ##   2. A command counts a `tests/test_*.nim` file only if it RUNS it
-##      (`nim c -r ...` or `nim r ...`); a compile-only command such as the
-##      `build` recipe's does not count.  A printed shell loop
+##      (`nim c -r ...`, `nim r ...`, or `scripts/test-ios-sim.sh ...`,
+##      which builds each file it is given for the iOS simulator and runs
+##      it there); a compile-only command such as the `build` recipe's does
+##      not count.  A printed shell loop
 ##      `for v in a b c; do ... "tests/$v.nim" ...; done` is expanded, so a
 ##      recipe that loops over stems is read as the files it runs.
 ##   3. Every `tests/test_*.nim` on disk must be counted, except the suites in
 ##      `TestAllOnly`.  Those need the `../isonim` sibling's full component
-##      set and render through it, so they run in `just test-all`, not
-##      `just test`; for them the same probe is run on `just --dry-run
-##      test-all`, and each must be reached there.  A file reached by neither
+##      set and render through it, or need Xcode's iOS simulator, so they
+##      run in `just test-all`, not `just test`; for them the same probe is
+##      run on `just --dry-run test-all`, and each must be reached there.  A
+##      file reached by neither
 ##      fails the test by name.
 ##   4. CONTROL.  The probe must count this file and `test_objc_runtime.nim`.
 ##      If it counts neither, it parsed nothing from `just`, every verdict
@@ -40,10 +43,16 @@ const
   SelfSource = currentSourcePath()
   ControlSuite = "tests/test_objc_runtime.nim"
   TestAllOnly = ["tests/test_cross_renderer.nim",
-                 "tests/test_scenario_snapshots.nim"]
-    ## Suites run by `just test-all` (through `test-cross` and
-    ## `test-scenarios`) instead of `just test`.  Keep this list short and
-    ## say why a suite is on it.
+                 "tests/test_scenario_snapshots.nim",
+                 "tests/test_uikit_loading_boundary_conformance.nim"]
+    ## Suites run by `just test-all` instead of `just test`.  Keep this list
+    ## short and say why a suite is on it:
+    ## - cross renderer and scenario snapshots (`test-cross`,
+    ##   `test-scenarios`): render through the isonim sibling's components;
+    ## - the UIKit suites (`test-ios-sim`): import UIKit, so they run on
+    ##   the iOS simulator, which `just test`'s hosts (the CI legs) lack.
+  IosSimRunner = "scripts/test-ios-sim.sh"
+    ## Runs every `tests/test_*.nim` it is given, on the iOS simulator.
 
 var failures = 0
 
@@ -59,8 +68,12 @@ proc normal(p: string): string =
   p.replace('\\', '/')
 
 proc runsSuites(cmd: string): bool =
-  ## True when `cmd` compiles AND runs what it names: `nim c -r` / `nim r`.
+  ## True when `cmd` compiles AND runs what it names: `nim c -r` / `nim r`,
+  ## or the iOS simulator runner.
   let toks = cmd.splitWhitespace()
+  for t in toks:
+    if t.strip(chars = {'"', '\''}).normal.endsWith(IosSimRunner):
+      return true
   let i = toks.find("nim")
   if i < 0 or i + 1 >= toks.len: return false
   toks[i + 1] == "r" or (toks[i + 1] in ["c", "compile"] and "-r" in toks)

@@ -110,8 +110,31 @@ just test-loading         # the Loading boundary, and IsoNim's conformance suite
 just test-no-legacy-apis  # no retired resource/suspense/transition API, no hand-written async state
 just test-cross           # cross-renderer compatibility with isonim core
 just test-scenarios       # branded scenario snapshots
+just test-ios-sim         # UIKitRenderer suites on the iOS simulator (see below)
 just test-all             # everything above
 ```
+
+`UIKitRenderer` imports UIKit, which does not link for macOS, so its suites
+(IsoNim's loading boundary conformance suite over the UIKit `Loading`, in
+`tests/test_uikit_loading_boundary_conformance.nim`) run on the iOS
+simulator instead. `just test-ios-sim` calls `scripts/test-ios-sim.sh`,
+which:
+
+- builds each suite with Nim as a plain iOS simulator executable, using
+  `scripts/ios-sim-cc.sh` as the C compiler and linker: Xcode's clang with
+  `-target <arch>-apple-ios17.0-simulator` and the iPhoneSimulator SDK, run
+  in a clean environment so the dev shell's macOS SDK settings never reach
+  it (it works inside and outside `nix develop`);
+- runs each binary with `xcrun simctl spawn <device> <binary>`, which
+  returns the test's exit status (no app bundle or XCTest needed);
+- uses `IOS_SIM_DEVICE` (a UDID or device name) or the first available
+  iPhone simulator, preferring a booted one; a device it had to boot is
+  shut down again when it finishes.
+
+It needs a full Xcode with an iOS simulator runtime, and fails (rather
+than skipping) when either is missing. `just test-all` includes it; the CI
+workflows run the `just test` recipes, which do not. Executables go to
+`build/ios-sim/`, intermediates to `nimcache/ios-sim/`.
 
 XCTests (iOS Simulator and device):
 
@@ -135,12 +158,14 @@ isonim-cocoa/
 │   ├── renderer.nim                # CocoaRenderer (AppKit, macOS)
 │   ├── loading.nim                 # Loading boundary for CocoaRenderer
 │   ├── uikit_renderer.nim          # UIKitRenderer (UIKit, iOS)
+│   ├── uikit_loading.nim           # Loading boundary for UIKitRenderer
 │   ├── app_entry.nim               # iOS branded controls entry
 │   ├── app_entry_native.nim        # iOS native controls entry
 │   ├── appkit/                     # NSView wrappers (window, layout, ...)
 │   ├── uikit/                      # UIView wrappers (iOS counterparts)
 │   ├── renderer/                   # Renderer-internal helpers
 │   └── testing/                    # FakeClock + snapshot utilities
+├── scripts/                        # iOS simulator test runner
 └── tests/                          # Nim test suite
 ```
 
