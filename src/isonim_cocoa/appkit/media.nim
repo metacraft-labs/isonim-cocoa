@@ -18,6 +18,7 @@ proc nim_create_wkwebview(width, height: cint): Id {.importc, cdecl.}
 proc nim_wkwebview_load_html(webView, htmlString, baseURLString: Id) {.importc, cdecl.}
 proc nim_wkwebview_load_url(webView, urlString: Id) {.importc, cdecl.}
 proc nim_wkwebview_eval_js(webView, jsCode: Id) {.importc, cdecl.}
+proc nim_avplayer_rate(player: Id): cfloat {.importc, cdecl.}
 proc nim_create_mkmapview(): Id {.importc, cdecl.}
 proc nim_mapview_set_center(mapView: Id; lat, lon: cdouble) {.importc, cdecl.}
 proc nim_mapview_center_lat(mapView: Id): cdouble {.importc, cdecl.}
@@ -106,7 +107,14 @@ proc avPlayerPause*(p: Id) =
 
 proc avPlayerRate*(p: Id): cdouble =
   ## Get the current playback rate. 0 = paused, 1 = normal speed.
-  msgSendFloat(p, sel("rate"))
+  ##
+  ## `-[AVPlayer rate]` returns a 32-bit `float`
+  ## (https://developer.apple.com/documentation/avfoundation/avplayer/rate),
+  ## so it must not go through `msgSendFloat`, which is typed to return a
+  ## `double`: on arm64 that reads the whole `d0` register, whose upper bits
+  ## are not the float's, and a rate of 1.0 came back as a denormal near
+  ## 5e-315. The helper is compiled with the real declaration.
+  cdouble(nim_avplayer_rate(p))
 
 proc avPlayerSetMuted*(p: Id; muted: bool) =
   ## Set the muted state of the player.
@@ -117,11 +125,14 @@ proc avPlayerIsMuted*(p: Id): bool =
   msgSendBool(p, sel("isMuted"))
 
 proc avPlayerActionAtItemEnd*(p: Id): int =
-  ## Get the action at item end. 0=none, 1=advance, 2=pause.
+  ## Get the action at item end: 0=advance, 1=pause, 2=none, the values of
+  ## `AVPlayerActionAtItemEnd`
+  ## (https://developer.apple.com/documentation/avfoundation/avplayer/actionatitemend-swift.enum).
   int(msgSendInt(p, sel("actionAtItemEnd")))
 
 proc avPlayerSetActionAtItemEnd*(p: Id; action: int) =
-  ## Set the action at item end. 0=none (loop), 1=advance, 2=pause.
+  ## Set the action at item end: 0=advance, 1=pause, 2=none. Advance is
+  ## valid only for an `AVQueuePlayer`; AVPlayer raises for it.
   msgSendVoid(p, sel("setActionAtItemEnd:"), clong(action))
 
 # ===========================================================================

@@ -44,6 +44,14 @@ void nim_wkwebview_eval_js(id webView, id jsCode) {
     [wv evaluateJavaScript:(NSString *)jsCode completionHandler:nil];
 }
 
+/* ---- AVPlayer ---- */
+
+/* `rate` is a `float`, not a `double`; declaring the return type here lets
+ * the compiler read the right register (s0 on arm64). */
+float nim_avplayer_rate(id player) {
+    return [(AVPlayer *)player rate];
+}
+
 /* ---- MKMapView ---- */
 
 id nim_create_mkmapview(void) {

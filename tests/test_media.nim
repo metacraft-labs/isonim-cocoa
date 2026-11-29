@@ -118,9 +118,13 @@ suite "AVPlayer - state machine":
     check abs(initialRate - 0.0) < 0.001
     # play() and pause() should not crash without a valid media item
     avPlayerPlay(p)
-    # After play(), rate is readable (may be 0 or 1 depending on runtime)
+    # play() is documented as equivalent to setting `rate` to `defaultRate`,
+    # which is 1.0 unless changed
+    # (https://developer.apple.com/documentation/avfoundation/avplayer/play(),
+    # https://developer.apple.com/documentation/avfoundation/avplayer/defaultrate).
+    # The setter is synchronous, so this holds with no item loaded.
     let rateAfterPlay = avPlayerRate(p)
-    check rateAfterPlay >= 0.0 and rateAfterPlay <= 1.0
+    check abs(rateAfterPlay - 1.0) < 0.001
     avPlayerPause(p)
     # After pause(), rate should return to 0
     let rateAfterPause = avPlayerRate(p)
@@ -140,16 +144,18 @@ suite "AVPlayer - muted and attributes":
     check avPlayerIsMuted(p) == false
     release(p)
 
-  test "actionAtItemEnd getter works":
+  test "actionAtItemEnd defaults to pause":
     let p = newAVPlayer()
-    # Read the default action — should be a valid enum value (0, 1, or 2)
-    let action = avPlayerActionAtItemEnd(p)
-    check action >= 0 and action <= 2
+    # An AVPlayer pauses at the end of an item by default
+    # (AVPlayerActionAtItemEndPause == 1); only AVQueuePlayer defaults to
+    # advance (https://developer.apple.com/documentation/avfoundation/avplayer/actionatitemend).
+    check avPlayerActionAtItemEnd(p) == 1
     release(p)
 
-  test "actionAtItemEnd setter with pause mode":
+  test "actionAtItemEnd setter with none mode":
     let p = newAVPlayer()
-    # AVPlayerActionAtItemEndPause (2) is always valid for AVPlayer
+    # AVPlayerActionAtItemEndNone (2) is valid for AVPlayer (advance is not)
+    # and differs from the default, so the read-back proves the setter ran.
     avPlayerSetActionAtItemEnd(p, 2)
     check avPlayerActionAtItemEnd(p) == 2
     release(p)
