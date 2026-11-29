@@ -27,12 +27,6 @@
               pkgs.just
             ]
             ++ pkgs.lib.optionals isDarwin [
-              # Apple frameworks (AppKit, Foundation, CoreGraphics, CoreText,
-              # QuartzCore, WebKit, AVKit, MapKit) are provided by the default
-              # Apple SDK now that darwin.apple_sdk_11_0 has been removed.
-              # See https://github.com/NixOS/nixpkgs (Darwin migration notes).
-              pkgs.apple-sdk_15
-
               # `tests/test_videotoolbox_round_trip.nim` (`just test-capture`)
               # decodes the encoder's H.264 output with `ffmpeg` from PATH.
               pkgs.ffmpeg-headless
@@ -41,6 +35,18 @@
               pkgs.ios-deploy
               pkgs.xcodegen
             ];
+
+          # The macOS SDK every binary built in this shell links against:
+          # AppKit, Foundation, CoreGraphics, CoreText, QuartzCore, WebKit,
+          # AVKit and MapKit come from it. It must be a build input: the
+          # SDK's setup hook sets SDKROOT / DEVELOPER_DIR only for build
+          # inputs, so listed under `packages` (native build inputs) it was
+          # ignored and the stdenv's default SDK was linked instead. The
+          # snapshot goldens are drawings made by binaries linked against
+          # this SDK, so changing it means checking every golden and
+          # `GoldenMacosSdk` in `src/isonim_cocoa/testing/snapshots.nim`.
+          # https://nixos.org/manual/nixpkgs/stable/#sec-darwin
+          buildInputs = pkgs.lib.optionals isDarwin [ pkgs.apple-sdk_15 ];
 
           shellHook = ''
             echo "isonim-cocoa dev shell — nim $(nim --version 2>&1 | head -1)"

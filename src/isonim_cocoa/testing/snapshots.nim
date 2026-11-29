@@ -71,17 +71,20 @@ type
 # AppKit keeps old drawing behaviour for binaries linked against an older SDK
 # ("linked-on-or-after" checks), so the same view draws differently depending
 # on the SDK the test binary was LINKED with, not only on the macOS it runs
-# on. Measured on macOS 26.5: linked against SDK 26, an NSTextField's
-# placeholder is drawn twice in an offscreen capture, and every branded
-# scenario snapshot differs from goldens made with SDK 14.4. The SDK is
+# on. Measured on macOS 26.5: linked against SDK 26, controls take their
+# macOS 26 look (an NSTextField is drawn with rounded corners and a darker
+# placeholder), so the captures differ from the goldens; the earlier
+# offscreen capture path even drew the placeholder twice. Linked against SDK
+# 14.4 or 15.5 the 28 goldens capture identically, byte for byte. The SDK is
 # recorded in the executable's LC_BUILD_VERSION load command, so it is read
 # from there at run time rather than trusted from the build environment.
 # https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h
 
-const GoldenMacosSdk* = "14.4"
-  ## The macOS SDK the golden files in `tests/golden/` were generated with:
-  ## the one the flake's dev shell links against (`nix develop`). Update it
-  ## together with the goldens when they are regenerated with another SDK.
+const GoldenMacosSdk* = "15.5"
+  ## The macOS SDK the golden files in `tests/golden/` are checked against:
+  ## the one the flake's dev shell links against (`nix develop`, the
+  ## `apple-sdk_15` build input). Update it together with the goldens when
+  ## the SDK changes, after checking every golden under the new SDK.
 
 type
   MachHeader64 {.importc: "struct mach_header_64",
