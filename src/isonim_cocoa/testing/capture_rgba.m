@@ -21,7 +21,8 @@
 //      manually-allocated rep if AppKit returns nil.
 //   4. Drive the rep through `cacheDisplayInRect:toBitmapImageRep:` —
 //      AppKit walks the view hierarchy and renders into the rep's
-//      backing store.
+//      backing store — until two consecutive passes are identical (see
+//      "Capturing until the view settles" below).
 //   5. Inspect the rep's pixelFormat / bytesPerRow / bitmapFormat /
 //      samplesPerPixel / colorSpace properties. The rep allocated by
 //      bitmapImageRepForCachingDisplayInRect: is *almost* canonical
@@ -39,8 +40,23 @@
 //      with a simple nearest-neighbor stride so the wire payload
 //      length stays `width * height * 4`.
 //
-// Returns 1 on success, 0 on failure. The caller pre-allocates `buf`
-// of size `width * height * 4` bytes.
+// Capturing until the view settles. Since macOS 26 an NSTabView's tab
+// strip is a SwiftUI-hosted segmented control that builds the layers
+// drawing its labels during its first display, so the first
+// -cacheDisplayInRect:toBitmapImageRep: of a fresh tab view draws the
+// strip without its labels. Measured on macOS 26.5.1: the second pass
+// draws them and the third equals the second. So the view is captured into
+// a fresh rep until two consecutive passes are byte-identical, at most
+// kCaptureMaxPasses times, and a view that never settles (an animation
+// that changes between passes, for example) is reported as an error
+// rather than streamed as whichever pass came last. A view without such a
+// control settles on the second pass, which equals the first.
+// https://developer.apple.com/documentation/appkit/nsview/cachedisplay(in:to:)
+//
+// Returns 1 on success, 0 on failure and -1 when the capture did not
+// settle within kCaptureMaxPasses. The caller pre-allocates `buf` of size
+// `width * height * 4` bytes. capture_metal.m captures through this
+// function too, so both capture paths draw the same pixels.
 
 #import <AppKit/AppKit.h>
 #include <string.h>
@@ -58,6 +74,57 @@
 #ifndef NSBitmapFormatThirtyTwoBitBigEndian
 #define NSBitmapFormatThirtyTwoBitBigEndian (1 << 11)
 #endif
+
+// How many passes a view gets to settle in (see above).
+static const int kCaptureMaxPasses = 5;
+
+// One capture pass into a fresh rep (step 3 + 4). Returns nil on failure.
+// The rep is autoreleased.
+static NSBitmapImageRep *capturePass(NSView *nsView, NSRect bounds,
+                                     int width, int height) {
+    NSBitmapImageRep *bmp =
+        [nsView bitmapImageRepForCachingDisplayInRect:bounds];
+    if (bmp == nil) {
+        // Manual fallback: matches snapshot_helper.m's allocation.
+        bmp = [[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:NULL
+            pixelsWide:width
+            pixelsHigh:height
+            bitsPerSample:8
+            samplesPerPixel:4
+            hasAlpha:YES
+            isPlanar:NO
+            colorSpaceName:NSCalibratedRGBColorSpace
+            bytesPerRow:0
+            bitsPerPixel:0];
+        if (bmp == nil) {
+            return nil;
+        }
+#if !__has_feature(objc_arc)
+        // Nim compiles this file without ARC; hand the owned rep to the
+        // enclosing pool so a capture does not leak it.
+        [bmp autorelease];
+#endif
+    }
+    [nsView cacheDisplayInRect:bounds toBitmapImageRep:bmp];
+    if ([bmp bitmapData] == NULL) {
+        return nil;
+    }
+    return bmp;
+}
+
+// Whether two passes drew the same bytes.
+static BOOL samePixels(NSBitmapImageRep *a, NSBitmapImageRep *b) {
+    if ([a pixelsWide] != [b pixelsWide] ||
+        [a pixelsHigh] != [b pixelsHigh] ||
+        [a bytesPerRow] != [b bytesPerRow] ||
+        [a bitmapFormat] != [b bitmapFormat] ||
+        [a bitsPerPixel] != [b bitsPerPixel]) {
+        return NO;
+    }
+    size_t len = (size_t)[a bytesPerRow] * (size_t)[a pixelsHigh];
+    return memcmp([a bitmapData], [b bitmapData], len) == 0;
+}
 
 int nim_capture_view_rgba(id view, int width, int height,
                           unsigned char *buf) {
@@ -79,35 +146,27 @@ int nim_capture_view_rgba(id view, int width, int height,
 
         NSRect bounds = [nsView bounds];
 
-        // Step 3: try AppKit's bitmap-rep factory first.
-        NSBitmapImageRep *bmp =
-            [nsView bitmapImageRepForCachingDisplayInRect:bounds];
-        if (bmp == nil) {
-            // Manual fallback: matches snapshot_helper.m's allocation.
-            bmp = [[NSBitmapImageRep alloc]
-                initWithBitmapDataPlanes:NULL
-                pixelsWide:width
-                pixelsHigh:height
-                bitsPerSample:8
-                samplesPerPixel:4
-                hasAlpha:YES
-                isPlanar:NO
-                colorSpaceName:NSCalibratedRGBColorSpace
-                bytesPerRow:0
-                bitsPerPixel:0];
-            if (bmp == nil) {
+        // Steps 3 + 4, repeated until two consecutive passes match:
+        // AppKit's bitmap-rep factory first, a manual rep as fallback.
+        NSBitmapImageRep *previous = nil;
+        NSBitmapImageRep *bmp = nil;
+        for (int pass = 0; pass < kCaptureMaxPasses && bmp == nil; pass++) {
+            NSBitmapImageRep *current =
+                capturePass(nsView, bounds, width, height);
+            if (current == nil) {
                 return 0;
             }
+            if (previous != nil && samePixels(previous, current)) {
+                bmp = current;
+            }
+            previous = current;
         }
-
-        // Step 4: render the view into the rep.
-        [nsView cacheDisplayInRect:bounds toBitmapImageRep:bmp];
+        if (bmp == nil) {
+            return -1;
+        }
 
         // Step 5: inspect format.
         unsigned char *src = [bmp bitmapData];
-        if (src == NULL) {
-            return 0;
-        }
         NSInteger srcW = [bmp pixelsWide];
         NSInteger srcH = [bmp pixelsHigh];
         NSInteger srcStride = [bmp bytesPerRow];

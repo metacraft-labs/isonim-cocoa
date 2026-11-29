@@ -22,6 +22,10 @@
 import isonim_cocoa/objc_runtime
 
 when defined(macosx):
+  # capture_metal.m draws through capture_rgba.m's settling capture, which
+  # `capture` compiles; importing it links that file into the binary.
+  import isonim_cocoa/appkit/capture
+
   {.passL: "-framework AppKit -framework Metal -framework QuartzCore".}
 
   # The ObjC helper uses MRR (manual retain/release): explicit
@@ -55,6 +59,8 @@ when defined(macosx):
     ##
     ## Returns an empty seq if the helper failed (nil view, bad
     ## dimensions, Metal device unavailable, CARenderer init failure).
+    ## Raises `CaptureNotSettledError` when the view's drawing did not
+    ## settle (see `captureViewRgba`, whose capture this path shares).
     ## In that case callers should fall back to the AppKit
     ## ``captureViewRgba`` path documented in
     ## ``isonim_cocoa/appkit/capture``.
@@ -68,6 +74,9 @@ when defined(macosx):
     result = newSeq[byte](width * height * 4)
     let ok = nim_capture_view_metal(view, cint(width), cint(height),
       cast[ptr UncheckedArray[byte]](addr result[0]))
+    if ok == captureNotSettled:
+      # The AppKit fallback would draw the same unsettled passes.
+      raiseNotSettled(width, height)
     if ok == 0:
       return @[]
 

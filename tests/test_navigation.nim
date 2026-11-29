@@ -7,6 +7,8 @@ import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
 import isonim_cocoa/appkit/navigation
 import isonim_cocoa/renderer
+import isonim_cocoa/appkit/capture
+import isonim_cocoa/appkit/capture_metal
 import isonim_cocoa/testing/snapshots
 
 # ===========================================================================
@@ -355,6 +357,72 @@ suite "Navigation snapshots":
     check unlabelled == 0
     # Three short words at 13 pt draw several hundred text pixels at 2x.
     check labelled >= 300
+
+  test "RGBA captures draw the tab labels":
+    # `captureViewRgba` (and the Metal path, which captures through it)
+    # feed the render stream; like the PNG capture above they must draw
+    # the labels a fresh tab view only builds during its first display.
+    # The capture keeps the user's appearance, so the labels may be dark
+    # or light: count text edges instead, horizontally adjacent pixels in
+    # the tab strip (the top 30 rows of a 300 x 200 capture) whose
+    # luminance differs by at least 40. Labels make hundreds; an empty
+    # strip only has its bezel's few.
+    proc stripEdges(px: seq[byte]; w: int): int =
+      proc lum(i: int): int =
+        (299 * int(px[i]) + 587 * int(px[i + 1]) + 114 * int(px[i + 2])) div 1000
+      for y in 0 ..< 30:
+        for x in 0 ..< w - 1:
+          let i = (y * w + x) * 4
+          if abs(lum(i) - lum(i + 4)) >= 40:
+            inc result
+    proc capture(labels: array[3, string]; metal: bool): seq[byte] =
+      let tv = newNSTabView()
+      for label in labels:
+        let v = allocInit("NSView")
+        setWantsLayer(v)
+        tabViewAddTab(tv, label, v)
+      result = if metal: captureViewMetal(tv, 300, 200)
+               else: captureViewRgba(tv, 300, 200)
+      release(tv)
+
+    for metal in [false, true]:
+      if metal and not isMetalCaptureAvailable():
+        continue
+      checkpoint(if metal: "Metal path" else: "AppKit path")
+      let labelled = capture(["Alpha", "Beta", "Gamma"], metal)
+      let unlabelled = capture(["", "", ""], metal)
+      check labelled.len == 300 * 200 * 4
+      check unlabelled.len == 300 * 200 * 4
+      check stripEdges(labelled, 300) - stripEdges(unlabelled, 300) >= 300
+
+  test "an RGBA capture that never settles is an error":
+    # A view that draws black and white on alternate passes never gives
+    # two identical captures; streaming whichever pass came last would
+    # hide that, so both capture paths raise.
+    var passes {.global.} = 0
+    proc drawAlternating(self: Id; cmd: Sel; dirty: CGRect) {.cdecl.} =
+      inc passes
+      let colour = msgSend(Id(cls("NSColor")),
+        sel(if passes mod 2 == 0: "whiteColor" else: "blackColor"))
+      msgSendVoid(colour, sel("set"))
+      msgSendVoidCGRect(Id(cls("NSBezierPath")), sel("fillRect:"), dirty)
+    var flicker {.global.}: Class
+    if flicker.isNil:
+      flicker = objc_allocateClassPair(cls("NSView"), "IsoNimFlickerTestView")
+      discard class_addMethod(flicker, sel("drawRect:"),
+                              cast[Imp](drawAlternating), "v@:{CGRect=dddd}")
+      objc_registerClassPair(flicker)
+    let view = msgSend(msgSend(Id(flicker), sel("alloc")), sel("init"))
+    passes = 0
+    expect CaptureNotSettledError:
+      discard captureViewRgba(view, 40, 30)
+    # Five capture passes, each drawing the view (AppKit may draw a
+    # layer-backed view once more for its layer).
+    check passes >= 5
+    if isMetalCaptureAvailable():
+      expect CaptureNotSettledError:
+        discard captureViewMetal(view, 40, 30)
+    release(view)
 
   test "split view 30/70 snapshot":
     let sv = newNSSplitView(vertical = true)

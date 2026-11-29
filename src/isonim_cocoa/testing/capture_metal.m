@@ -59,8 +59,9 @@
 //      copies the canonical RGBA bytes into the caller's output buffer
 //      in one shot.
 //
-// Returns 1 on success, 0 on failure. On failure the caller falls
-// back to ``capture_rgba.m``'s pure AppKit path.
+// Returns 1 on success, 0 on failure (the caller falls back to
+// ``capture_rgba.m``'s pure AppKit path), and -1 when the view did not
+// settle (see capture_rgba.m), which the fallback would not change.
 //
 // Future work: when a sub-agent builds the offscreen-NSWindow CARenderer
 // path that the audit originally predicted, this helper's step 2 (the
@@ -100,18 +101,6 @@ int nim_metal_capture_available(void) {
     }
 }
 
-// NSBitmapImageRep bitmapFormat option bits we care about (matches
-// capture_rgba.m's copy of the same enum members).
-#ifndef NSBitmapFormatAlphaFirst
-#define NSBitmapFormatAlphaFirst 1
-#endif
-#ifndef NSBitmapFormatThirtyTwoBitLittleEndian
-#define NSBitmapFormatThirtyTwoBitLittleEndian (1 << 10)
-#endif
-#ifndef NSBitmapFormatThirtyTwoBitBigEndian
-#define NSBitmapFormatThirtyTwoBitBigEndian (1 << 11)
-#endif
-
 static BOOL ensureDevice(void) {
     if (sDevice != nil) return YES;
     sDevice = MTLCreateSystemDefaultDevice();
@@ -141,89 +130,17 @@ static id<MTLTexture> makeCaptureTexture(int width, int height) {
     return [sDevice newTextureWithDescriptor:desc];
 }
 
-// AppKit drawing: render ``nsView``'s subtree headlessly through
-// ``cacheDisplayInRect:toBitmapImageRep:``. Mirrors capture_rgba.m
-// step-by-step; lives here so the helper is self-contained.
-//
-// On success, fills ``out`` with the canonical RGBA8888 row-major
-// bytes (width*height*4) and returns YES. The caller pre-allocates
-// ``out``; this fn does not malloc.
-static BOOL drawViewAppKitIntoRgba(NSView *nsView, int width, int height,
-                                   unsigned char *out) {
-    NSRect frame = NSMakeRect(0, 0, width, height);
-    [nsView setFrame:frame];
-    if ([nsView respondsToSelector:@selector(setWantsLayer:)]) {
-        [nsView setWantsLayer:YES];
-    }
-    if ([nsView respondsToSelector:@selector(layoutSubtreeIfNeeded)]) {
-        [nsView layoutSubtreeIfNeeded];
-    }
-    NSRect bounds = [nsView bounds];
-    NSBitmapImageRep *bmp =
-        [nsView bitmapImageRepForCachingDisplayInRect:bounds];
-    if (bmp == nil) {
-        bmp = [[NSBitmapImageRep alloc]
-            initWithBitmapDataPlanes:NULL
-            pixelsWide:width
-            pixelsHigh:height
-            bitsPerSample:8
-            samplesPerPixel:4
-            hasAlpha:YES
-            isPlanar:NO
-            colorSpaceName:NSCalibratedRGBColorSpace
-            bytesPerRow:0
-            bitsPerPixel:0];
-        if (bmp == nil) return NO;
-    }
-    [nsView cacheDisplayInRect:bounds toBitmapImageRep:bmp];
-    unsigned char *src = [bmp bitmapData];
-    if (src == NULL) return NO;
-    NSInteger srcW = [bmp pixelsWide];
-    NSInteger srcH = [bmp pixelsHigh];
-    NSInteger srcStride = [bmp bytesPerRow];
-    NSInteger samples = [bmp samplesPerPixel];
-    NSInteger bitsPerSample = [bmp bitsPerSample];
-    NSBitmapFormat fmt = [bmp bitmapFormat];
-    if (bitsPerSample != 8 || samples < 3) return NO;
-
-    BOOL alphaFirst = (fmt & NSBitmapFormatAlphaFirst) != 0;
-    BOOL littleEndian = (fmt & NSBitmapFormatThirtyTwoBitLittleEndian) != 0;
-    BOOL hasAlpha = (samples >= 4);
-    for (int y = 0; y < height; y++) {
-        NSInteger sy = (NSInteger)y * srcH / height;
-        if (sy >= srcH) sy = srcH - 1;
-        unsigned char *srcRow = src + sy * srcStride;
-        unsigned char *dstRow = out + (NSInteger)y * width * 4;
-        for (int x = 0; x < width; x++) {
-            NSInteger sx = (NSInteger)x * srcW / width;
-            if (sx >= srcW) sx = srcW - 1;
-            unsigned char *sp = srcRow + sx * samples;
-            unsigned char r, g, b, a;
-            if (alphaFirst) {
-                if (littleEndian) {
-                    b = sp[0]; g = sp[1]; r = sp[2];
-                    a = hasAlpha ? sp[3] : 0xFF;
-                } else {
-                    a = hasAlpha ? sp[0] : 0xFF;
-                    r = sp[1]; g = sp[2]; b = sp[3];
-                }
-            } else {
-                if (littleEndian) {
-                    a = hasAlpha ? sp[0] : 0xFF;
-                    b = sp[1]; g = sp[2]; r = sp[3];
-                } else {
-                    r = sp[0]; g = sp[1]; b = sp[2];
-                    a = hasAlpha ? sp[3] : 0xFF;
-                }
-            }
-            dstRow[x * 4 + 0] = r;
-            dstRow[x * 4 + 1] = g;
-            dstRow[x * 4 + 2] = b;
-            dstRow[x * 4 + 3] = a;
-        }
-    }
-    return YES;
-}
+// AppKit drawing: capture_rgba.m's nim_capture_view_rgba, which draws
+// ``view``'s subtree through ``cacheDisplayInRect:toBitmapImageRep:``
+// until two consecutive passes match and writes canonical RGBA8888
+// row-major bytes (width*height*4) into the caller's buffer. Sharing it
+// keeps the two capture paths byte-identical. (This file used to carry
+// its own single-pass copy, which drew a fresh NSTabView's tab strip
+// without its labels on macOS 26.) Returns 1, 0 on failure, or -1 when
+// the view did not settle. ``capture_metal.nim`` imports
+// ``capture.nim``, which compiles capture_rgba.m into the same binary.
+int nim_capture_view_rgba(id view, int width, int height,
+                          unsigned char *buf);
 
 int nim_capture_view_metal(id view, int width, int height,
                            unsigned char *buf) {
@@ -239,8 +156,9 @@ int nim_capture_view_metal(id view, int width, int height,
         // the proven-working capture path inherited from capture_rgba.m;
         // a future sub-agent can swap this for a pure-CARenderer pass
         // once the offscreen-NSWindow harness is in place.
-        if (!drawViewAppKitIntoRgba(nsView, width, height, buf)) {
-            return 0;
+        int drawn = nim_capture_view_rgba(nsView, width, height, buf);
+        if (drawn != 1) {
+            return drawn;  // 0: failed; -1: the view did not settle
         }
 
         // Step 2: Metal device + command queue (cached after first call).
