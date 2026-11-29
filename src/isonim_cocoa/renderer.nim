@@ -962,11 +962,20 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     let ci = info(child)
     if ci != nil:
       ci.parent = parent
-  # Add to NSView hierarchy. We always append to the superview;
-  # the Nim-side children seq is the authoritative ordering for
-  # firstChild/nextSibling/parentNode traversal. The NSView subview
-  # order only matters for visual z-ordering, not logical tree structure.
-  addSubview(Id(parent), Id(child))
+  # Add to the NSView hierarchy at the same place. The Nim-side children
+  # seq is what firstChild/nextSibling/parentNode traverse, but AppKit's
+  # own `subviews` order is visible too: siblings are drawn (and
+  # hit-tested) in that order, and NSSplitView lays its panes out in it.
+  # Appending here put an inserted view after its reference on screen
+  # (for example the content a loading boundary swaps in for its
+  # fallback). A reference that is not one of `parent`'s subviews (nil,
+  # or a child AppKit does not hold as a subview) means "at the end",
+  # as in the DOM's `insertBefore`.
+  if not Id(reference).isNil and
+      pointer(superview(Id(reference))) == pointer(parent):
+    addSubviewBelow(Id(parent), Id(child), Id(reference))
+  else:
+    addSubview(Id(parent), Id(child))
 
 proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   removeFromSuperview(Id(child))

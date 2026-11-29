@@ -27,6 +27,26 @@ proc msgSendVoidInt*(self: Id; op: Sel; a1: cint)
 proc addSubview*(parent, child: Id) =
   msgSendVoid(parent, sel("addSubview:"), child)
 
+{.emit: """
+#define nim_msg_void_id_long_id  ((void(*)(id, SEL, id, long, id))objc_msgSend)
+""".}
+
+proc msgSendVoidIdLongId(self: Id; op: Sel; a1: Id; a2: clong; a3: Id)
+  {.importc: "nim_msg_void_id_long_id", header: objcSendH.}
+
+const NSWindowBelow = clong(-1)
+  ## `NSWindowOrderingMode.NSWindowBelow`: place a view just below
+  ## (before, in `subviews` order) the one it is positioned relative to.
+
+proc addSubviewBelow*(parent, child, sibling: Id) =
+  ## Adds `child` to `parent`'s subviews immediately before `sibling`
+  ## (`-[NSView addSubview:positioned:relativeTo:]` with `NSWindowBelow`).
+  ## A view already in another superview is moved. `sibling` must be a
+  ## subview of `parent`.
+  ## https://developer.apple.com/documentation/appkit/nsview/addsubview(_:positioned:relativeto:)
+  msgSendVoidIdLongId(parent, sel("addSubview:positioned:relativeTo:"),
+                      child, NSWindowBelow, sibling)
+
 proc removeFromSuperview*(view: Id) =
   msgSendVoid(view, sel("removeFromSuperview"))
 

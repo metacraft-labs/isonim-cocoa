@@ -123,6 +123,58 @@ suite "CocoaRenderer - Tree Operations":
     check pointer(r.nextSibling(c1)) == pointer(c2)
     check pointer(r.nextSibling(c2)) == pointer(c3)
 
+  # AppKit draws sibling views in `subviews` order (later ones on top), and
+  # NSSplitView lays its panes out in that order, so the view hierarchy must
+  # agree with the renderer's logical order, not only the renderer's own
+  # bookkeeping above.
+  test "insertBefore puts the view before its reference in AppKit's subviews":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let c1 = r.createElement("span")
+    let c3 = r.createElement("p")
+    r.appendChild(parent, c1)
+    r.appendChild(parent, c3)
+    let c2 = r.createElement("label")
+    r.insertBefore(parent, c2, c3)
+    check subviewCount(Id(parent)) == 3
+    check pointer(subviewAtIndex(Id(parent), 0)) == pointer(c1)
+    check pointer(subviewAtIndex(Id(parent), 1)) == pointer(c2)
+    check pointer(subviewAtIndex(Id(parent), 2)) == pointer(c3)
+    # Before the first child too.
+    let c0 = r.createElement("span")
+    r.insertBefore(parent, c0, c1)
+    check subviewCount(Id(parent)) == 4
+    check pointer(subviewAtIndex(Id(parent), 0)) == pointer(c0)
+    check pointer(subviewAtIndex(Id(parent), 1)) == pointer(c1)
+
+  test "insertBefore orders the panes of a split view":
+    let r = CocoaRenderer()
+    let split = r.createElement("split-view")
+    let left = r.createElement("div")
+    let right = r.createElement("div")
+    r.appendChild(split, left)
+    r.appendChild(split, right)
+    let middle = r.createElement("div")
+    r.insertBefore(split, middle, right)
+    check subviewCount(Id(split)) == 3
+    check pointer(subviewAtIndex(Id(split), 0)) == pointer(left)
+    check pointer(subviewAtIndex(Id(split), 1)) == pointer(middle)
+    check pointer(subviewAtIndex(Id(split), 2)) == pointer(right)
+
+  test "insertBefore moves a view that is already a child to its new place":
+    let r = CocoaRenderer()
+    let parent = r.createElement("div")
+    let a = r.createElement("span")
+    let b = r.createElement("span")
+    r.appendChild(parent, a)
+    r.appendChild(parent, b)
+    r.removeChild(parent, b)
+    r.insertBefore(parent, b, a)
+    check r.childCount(parent) == 2
+    check subviewCount(Id(parent)) == 2
+    check pointer(subviewAtIndex(Id(parent), 0)) == pointer(b)
+    check pointer(subviewAtIndex(Id(parent), 1)) == pointer(a)
+
 suite "CocoaRenderer - Text Content":
   setup:
     resetTree()

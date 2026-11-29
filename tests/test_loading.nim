@@ -146,6 +146,9 @@ suite "Cocoa Loading boundary":
     check p.contentViews[0].isSubviewOf(p.parent)
     check superview(Id(p.fallbackViews[0])).isNil
     check subviewCount(Id(p.parent)) == 3
+    # In the boundary's place on screen too: AppKit's subviews keep the
+    # content between its two sibling labels, where the fallback was.
+    check pointer(subviewAtIndex(Id(p.parent), 1)) == pointer(p.contentViews[0])
     check p.fallbackViews.len == 1
 
     p.dispose()
