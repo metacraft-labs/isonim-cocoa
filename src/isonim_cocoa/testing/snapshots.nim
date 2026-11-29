@@ -4,10 +4,11 @@
 ## without requiring a window or event loop. Compares against stored
 ## golden files with configurable per-pixel tolerance.
 
-import std/[os, strutils, math]
+import std/[os, strutils, math, sets]
 import isonim_cocoa/objc_runtime
 
 {.passL: "-framework AppKit".}
+{.passL: "-framework ImageIO".}
 
 # Compile the ObjC helper that does the actual bitmap capture
 {.compile: currentSourcePath()[0..^(len("snapshots.nim") + 1)] & "snapshot_helper.m".}
@@ -19,7 +20,22 @@ proc nim_capture_view_png(view: Id; width, height: cint;
   ## `malloc`ed copy of it in `outBuf`, which the caller must `free`. On
   ## failure returns 0 and stores nil.
 
+proc nim_png_decode_rgba(png: pointer; len: clong; width, height: ptr cint;
+                         outBuf: ptr pointer): cint {.importc, cdecl.}
+  ## Decodes a PNG into premultiplied RGBA8 rows, top to bottom. On success
+  ## returns 1 and stores a `malloc`ed buffer in `outBuf` that the caller
+  ## must `free`; on failure returns 0 and stores nil.
+
 proc cFree(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+
+proc nim_snapshot_pin_font_smoothing() {.importc, cdecl.}
+  ## Pins `AppleFontSmoothing` to 0 for this process (volatile argument
+  ## domain; nothing is written to disk). See snapshot_helper.m.
+
+# The text system reads the font smoothing preference once, at the first
+# text drawing, so the pin must be in place before any test draws: this runs
+# while the module initialises, before the code of any module importing it.
+nim_snapshot_pin_font_smoothing()
 
 # Default directory for golden snapshot files
 var goldenDir* = "tests/golden"
@@ -156,14 +172,19 @@ proc requireGoldenSdk*() =
 
 proc captureViewToPng*(view: Id; width, height: int): seq[byte] =
   ## Render an NSView to a PNG byte sequence. No window needed. Returns an
-  ## empty sequence when the capture fails.
+  ## empty sequence when the capture fails, including when consecutive
+  ## captures never become identical (see snapshot_helper.m).
   ##
-  ## The view is captured exactly once and the PNG is copied whole. (An
-  ## earlier version captured twice, once to learn the length and once to
-  ## fill the buffer, and ignored the second length, so two captures of
-  ## different sizes would have returned a truncated or padded PNG.)
+  ## One helper call returns the settled PNG, which is copied whole. (An
+  ## earlier version called the helper twice, once to learn the length and
+  ## once to fill the buffer, and ignored the second length, so two
+  ## captures of different sizes would have returned a truncated or padded
+  ## PNG.)
   var png: pointer = nil
   let len = nim_capture_view_png(view, cint(width), cint(height), addr png)
+  if len == -1:
+    stderr.writeLine("captureViewToPng: the capture did not settle: " &
+      "consecutive captures of the view kept differing (an animation?)")
   if len <= 0 or png == nil:
     if png != nil: cFree(png)
     return @[]
@@ -176,6 +197,73 @@ proc captureViewToPng*(view: Id; width, height: int): seq[byte] =
 proc captureViewToPng*(view: Id): seq[byte] =
   ## Capture using default 200x100 size.
   captureViewToPng(view, 200, 100)
+
+# ---------------------------------------------------------------------------
+# Decoded pixels
+# ---------------------------------------------------------------------------
+
+type
+  RgbaImage* = object
+    ## A decoded PNG: `width * height` pixels of 4 bytes (R, G, B, A,
+    ## premultiplied alpha), rows from top to bottom.
+    width*, height*: int
+    pixels*: seq[byte]
+
+proc decodePngRgba*(png: seq[byte]): RgbaImage =
+  ## Decode `png` (a capture or a golden file). Returns a 0 x 0 image when
+  ## the bytes are not a decodable PNG.
+  if png.len == 0:
+    return
+  var w, h: cint
+  var buf: pointer = nil
+  if nim_png_decode_rgba(unsafeAddr png[0], clong(png.len), addr w, addr h,
+                         addr buf) == 0 or buf == nil:
+    if buf != nil: cFree(buf)
+    return
+  try:
+    result.width = int(w)
+    result.height = int(h)
+    result.pixels = newSeq[byte](int(w) * int(h) * 4)
+    if result.pixels.len > 0:
+      copyMem(addr result.pixels[0], buf, result.pixels.len)
+  finally:
+    cFree(buf)
+
+proc pixel*(img: RgbaImage; x, y: int): tuple[r, g, b, a: byte] =
+  ## The pixel at column `x`, row `y` (row 0 is the top of the image).
+  let i = (y * img.width + x) * 4
+  (img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3])
+
+proc distinctColourCount*(img: RgbaImage; limit = high(int)): int =
+  ## How many different RGBA values the image holds, counting stops at
+  ## `limit`. 1 means the image is a single colour (a blank capture).
+  var seen = initHashSet[uint32]()
+  var i = 0
+  while i + 3 < img.pixels.len:
+    seen.incl(uint32(img.pixels[i]) or (uint32(img.pixels[i + 1]) shl 8) or
+              (uint32(img.pixels[i + 2]) shl 16) or
+              (uint32(img.pixels[i + 3]) shl 24))
+    if seen.len >= limit:
+      return seen.len
+    i += 4
+  seen.len
+
+proc inkPixelCount*(img: RgbaImage; x0, y0, x1, y1: int;
+                    maxChannel = 96'u8; minAlpha = 128'u8): int =
+  ## Pixels in the rectangle `[x0, x1) x [y0, y1)` (pixel coordinates, row
+  ## 0 at the top) that look like dark text on a light control: mostly
+  ## opaque (`alpha >= minAlpha`) and dark (every channel, with the alpha
+  ## premultiplication undone, `<= maxChannel`). Undoing it keeps a
+  ## half-transparent grey, such as a control's drop shadow, from counting
+  ## as dark. The rectangle is clipped to the image.
+  proc dark(c, a: byte): bool =
+    int(c) * 255 <= int(maxChannel) * int(a)
+  for y in max(0, y0) ..< min(img.height, y1):
+    for x in max(0, x0) ..< min(img.width, x1):
+      let p = img.pixel(x, y)
+      if p.a >= minAlpha and dark(p.r, p.a) and dark(p.g, p.a) and
+          dark(p.b, p.a):
+        inc result
 
 # ---------------------------------------------------------------------------
 # PNG file I/O

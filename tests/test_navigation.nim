@@ -325,6 +325,30 @@ suite "Navigation snapshots":
     check result.matched
     release(tv)
 
+  test "tab view capture draws the tab labels":
+    # The golden comparison above can only notice a wrong or missing label
+    # if the capture draws labels at all. Count text pixels (opaque and
+    # dark) in the tab strip, the top 30 pt (60 px at 2x) of a 300 x 200 pt
+    # tab view: with labels there must be text, with empty labels none, so
+    # the two captures differ there because of the text.
+    proc tabStripInk(labels: array[3, string]): int =
+      let tv = newNSTabView()
+      for label in labels:
+        let v = allocInit("NSView")
+        setWantsLayer(v)
+        tabViewAddTab(tv, label, v)
+      let img = decodePngRgba(captureViewToPng(tv, 300, 200))
+      check img.width == 600
+      check img.height == 400
+      result = img.inkPixelCount(0, 0, img.width, 60)
+      release(tv)
+
+    let labelled = tabStripInk(["Alpha", "Beta", "Gamma"])
+    let unlabelled = tabStripInk(["", "", ""])
+    check unlabelled == 0
+    # Three short words at 13 pt draw several hundred text pixels at 2x.
+    check labelled >= 300
+
   test "split view 30/70 snapshot":
     let sv = newNSSplitView(vertical = true)
     setViewFrame(sv, 0.0, 0.0, 300.0, 200.0)
