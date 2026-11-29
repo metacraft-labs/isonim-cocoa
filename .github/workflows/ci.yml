@@ -108,11 +108,13 @@ jobs:
     # `darwin, nix-darwin, aarch64-darwin` (the persistent macOS runners): the
     # UIKit suites need a full Xcode with the iPhoneSimulator SDK, an iOS
     # simulator runtime and a CoreSimulator device set the runner account can
-    # use. The persistent macOS runners have all three (Xcode is the selected
-    # developer directory there, and the runner account owns a device set);
-    # the ephemeral macOS VMs are built from a base image without Xcode, so
-    # the base `[self-hosted, macos, arm64]` set could hand this job a runner
-    # that cannot run it.
+    # use. The persistent macOS runners' host configuration selects the full
+    # Xcode as the developer directory and gives the runner account a device
+    # set. The simulator runtime is not part of that configuration (Xcode 26
+    # downloads it separately); the host had iOS 26.2 on 2026-11-29, and the
+    # script fails, not skips, without one. The ephemeral macOS VMs come with
+    # Nix and no Xcode, so the base `[self-hosted, macos, arm64]` set could
+    # hand this job a runner that cannot run it.
     runs-on: [self-hosted, darwin, nix-darwin, aarch64-darwin]
     # The suites build in well under a minute with a warm cache; the margin
     # covers a cold build and a first simulator boot.
@@ -120,7 +122,11 @@ jobs:
     # The persistent runners share one CoreSimulator device set, and
     # `test-ios-sim.sh` boots the first available iPhone and shuts it down
     # again when it booted it, so two of these jobs at once could shut a
-    # device down under each other. Run one at a time.
+    # device down under each other. Run one at a time. Two caveats: GitHub
+    # keeps at most one job pending per group and cancels an older pending one
+    # when a newer one queues, so a burst of pushes shows cancelled runs here;
+    # and the group covers this repository only, while jobs of other
+    # repositories on the same runners use the same device set.
     concurrency:
       group: isonim-cocoa-ios-sim
       cancel-in-progress: false
