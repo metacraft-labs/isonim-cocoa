@@ -84,6 +84,7 @@ type
     hasExplicitBackground*: bool          # true once setStyle("background-color", …) ran
     hasSizeConstraint: bool               # a width/height style installed a constraint
     externallyLaidOut: bool               # frames come from outside; see setExternallyLaidOut
+    ownText: string                       # an `option`'s own text (setTextContent); see optionLabel
 
 var elements: Table[pointer, ElementInfo]
 
@@ -1017,7 +1018,135 @@ proc isExternallyLaidOut*(r: CocoaRenderer; node: CocoaElement): bool =
   let inf = info(node)
   inf != nil and inf.externallyLaidOut
 
-proc detachLogically(child: CocoaElement) =
+# ===========================================================================
+# A select's options and its popup menu
+# ===========================================================================
+# A `select` is an NSPopUpButton, and the button ignores subviews: what it
+# shows is the items of its menu. So an `option` child of a select is never
+# a subview; it is shown as one menu item. The HTML list of options is the
+# select's `option` children in tree order
+# (https://html.spec.whatwg.org/multipage/form-elements.html#concept-select-option-list),
+# and every tree operation keeps the menu equal to it: item `i` is the
+# `i`-th option child, titled by the option's label and carrying its value
+# as its `representedObject`. Other children of a select (text nodes, for
+# example) are not options and are not in the menu.
+#
+# Selection follows the selectedness rules of a single-choice select
+# (https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm):
+# a select with options always has one selected, the first when no other
+# is; removing the selected option selects the first remaining one; an
+# option keeps its selectedness when it moves, so a selected option moved
+# within its select or to another select is selected there; and an option
+# that arrives selected (or gets the `selected` attribute) becomes the
+# only selected one.
+
+proc treeTextContent*(r: CocoaRenderer; node: CocoaElement): string
+
+proc isOptionIn(pi, ci: ptr ElementInfo): bool {.inline.} =
+  ## Whether `ci` describes an `option` that is (or is to become) shown in
+  ## the menu of the select described by `pi`.
+  pi != nil and pi.kind == ekSelect and ci != nil and ci.tag == "option"
+
+proc optionIndex(select, option: CocoaElement): int =
+  ## The menu index of `option` in `select`: its position among the
+  ## select's logical `option` children. -1 when it is not one of them.
+  let pi = info(select)
+  if pi == nil: return -1
+  var n = 0
+  for c in pi.children:
+    if pointer(c) == pointer(option):
+      return n
+    if isOptionIn(pi, info(c)):
+      inc n
+  -1
+
+proc optionLabel(option: CocoaElement): string =
+  ## The text an option shows: its `label` attribute when set, otherwise
+  ## its text with ASCII whitespace stripped and collapsed
+  ## (https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-label).
+  ## An option without either falls back to its `data-value`, then its
+  ## `value`, so a value-only option is not an empty item.
+  let ci = info(option)
+  if ci == nil: return ""
+  result = ci.attributes.getOrDefault("label", "")
+  if result.len > 0: return
+  # treeTextContent includes the option's own text (setTextContent).
+  result = CocoaRenderer().treeTextContent(option).splitWhitespace().join(" ")
+  if result.len > 0: return
+  result = ci.attributes.getOrDefault("data-value", "")
+  if result.len > 0: return
+  result = ci.attributes.getOrDefault("value", "")
+
+proc optionValue(option: CocoaElement): string =
+  ## An option's value: its `value` attribute, else `data-value`, else its
+  ## text (https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-value).
+  let ci = info(option)
+  if ci == nil: return ""
+  if ci.attributes.hasKey("value"): return ci.attributes["value"]
+  if ci.attributes.hasKey("data-value"): return ci.attributes["data-value"]
+  CocoaRenderer().treeTextContent(option).splitWhitespace().join(" ")
+
+proc removeOptionItem(select, option: CocoaElement): bool =
+  ## Removes `option`'s menu item from `select`. Call it while `option` is
+  ## still one of the select's logical children. Returns whether that item
+  ## was the selected one; if so the first remaining item is selected.
+  let btn = Id(select)
+  let idx = optionIndex(select, option)
+  if idx < 0 or idx >= popUpItemCount(btn):
+    return false
+  let selected = popUpSelectedItem(btn)
+  result = popUpIndexOfItem(btn, selected) == idx
+  popUpRemoveItemAt(btn, idx)
+  if popUpItemCount(btn) > 0:
+    if result or selected.isNil:
+      popUpSelectIndex(btn, 0)
+    else:
+      # Keep the same item selected, whatever AppKit picked meanwhile.
+      msgSendVoid(btn, sel("selectItem:"), selected)
+
+proc insertOptionItem(select, option: CocoaElement; selectIt: bool) =
+  ## Adds the menu item of `option`, which is already one of `select`'s
+  ## logical children, at its index. With `selectIt` the new item becomes
+  ## the selected one; otherwise the selected item stays selected, and an
+  ## empty selection becomes the first item.
+  let btn = Id(select)
+  let selected = popUpSelectedItem(btn)
+  let idx = optionIndex(select, option)
+  if idx < 0: return
+  popUpInsertItem(btn, idx, optionLabel(option), optionValue(option))
+  if selectIt:
+    popUpSelectIndex(btn, idx)
+  elif not selected.isNil:
+    msgSendVoid(btn, sel("selectItem:"), selected)
+  else:
+    popUpSelectIndex(btn, 0)
+
+proc refreshOptionItem(option: CocoaElement) =
+  ## Re-reads the label and value of `option` into its menu item, if it is
+  ## shown in a select's menu.
+  let ci = info(option)
+  if ci == nil or ci.parent.isNil or not isOptionIn(info(ci.parent), ci):
+    return
+  let idx = optionIndex(ci.parent, option)
+  if idx < 0: return
+  popUpSetItemTitle(Id(ci.parent), idx, optionLabel(option))
+  popUpSetItemValue(Id(ci.parent), idx, optionValue(option))
+
+proc refreshEnclosingOption(node: CocoaElement) =
+  ## Refreshes the menu item of the option that contains `node` (or is
+  ## `node`), after a change to the text inside it.
+  var n = node
+  var depth = 0
+  while not n.isNil and depth < 64:
+    let ni = info(n)
+    if ni == nil: return
+    if ni.tag == "option":
+      refreshOptionItem(n)
+      return
+    n = ni.parent
+    inc depth
+
+proc detachLogically(child: CocoaElement): bool {.discardable.} =
   ## Removes `child` from its current parent's logical ``children`` list
   ## and clears its parent link. Inserting a node that is already attached
   ## *moves* it, as in the DOM: "insert" first removes the node from its old
@@ -1027,10 +1156,16 @@ proc detachLogically(child: CocoaElement) =
   ## ``nextSibling`` could cycle. Only the Nim-side bookkeeping is touched:
   ## AppKit's ``addSubview:`` family already removes a view from its old
   ## superview, so the callers re-add the view to the hierarchy themselves.
+  ## The exception is an option leaving a select: its menu item is removed
+  ## here, and the result tells whether it was the selected one (an option
+  ## keeps its selectedness when it moves).
   let ci = info(child)
   if ci == nil or ci.parent.isNil:
     return
+  let oldParent = ci.parent
   let oldInfo = info(ci.parent)
+  if isOptionIn(oldInfo, ci):
+    result = removeOptionItem(ci.parent, child)
   if oldInfo != nil and oldInfo.kind == ekStack:
     # Leave the old list's arrangement before moving: the caller re-adds
     # the view where it belongs (and re-arranges it, for a move within a
@@ -1042,35 +1177,35 @@ proc detachLogically(child: CocoaElement) =
         oldInfo.children.delete(i)
         break
   ci.parent = CocoaElement(Id(nil))
+  # The option that contained `child`, if any, has lost its text.
+  refreshEnclosingOption(oldParent)
+
+proc attachOption(parent, child: CocoaElement; wasSelected, wasAttached: bool) =
+  ## The AppKit side of making `child`, already logically inserted into the
+  ## select `parent`, one of its options: it leaves any superview (an option
+  ## in a select is a menu item, not a subview) and its menu item is added.
+  ## It is selected if it was selected where it came from, or if it arrives
+  ## fresh with the `selected` attribute.
+  removeFromSuperview(Id(child))
+  let ci = info(child)
+  let selectIt = wasSelected or
+    (not wasAttached and ci != nil and ci.attributes.hasKey("selected"))
+  insertOptionItem(parent, child, selectIt)
 
 proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   ## Appends `child` as the last child of `parent`. A `child` that is
   ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
-  detachLogically(child)
+  let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
+  let wasSelected = detachLogically(child)
   let pi = info(parent)
   let ci = info(child)
-  # When parent is an ekSelect (NSPopUpButton) and child is an <option>,
-  # NSPopUpButton ignores subviews — its visible menu items live in
-  # the NSMenu reachable via -[NSPopUpButton menu]. Forward the option's
-  # text/data-value to ``addItemWithTitle:`` so the popup chrome shows
-  # an actual current selection rather than an empty arrow. We still
-  # record the option in the Nim-side ``children`` table so the
-  # renderer's tree traversal (childCount/nthChild/etc.) — used by the
-  # leaves' reactive effects and the headless manifest builder —
-  # continues to see the option nodes.
-  let isOption = ci != nil and ci.tag == "option"
-  if pi != nil and pi.kind == ekSelect and isOption:
-    var title = ci.attributes.getOrDefault("data-value", "")
-    if title.len == 0:
-      # Fall back to the option's text content when no data-value is
-      # set (matches the HTML semantics where the option's text is the
-      # display value).
-      title = stringValue(Id(child))
-    popUpAddItem(Id(parent), title)
-    if pi != nil:
-      pi.children.add(child)
-    if ci != nil:
-      ci.parent = parent
+  # An option of a select is a menu item, not a subview (see "A select's
+  # options and its popup menu"). It is still a logical child, so the
+  # renderer's tree walk (childCount / nthChild / ...) sees it.
+  if isOptionIn(pi, ci):
+    pi.children.add(child)
+    ci.parent = parent
+    attachOption(parent, child, wasSelected, wasAttached)
     return
   addSubview(Id(parent), Id(child))
   if arrangesChildren(pi):
@@ -1081,6 +1216,7 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
       markLayoutMode(child, external = true)
   if ci != nil:
     ci.parent = parent
+  refreshEnclosingOption(parent)
 
 proc nextSibling*(r: CocoaRenderer; node: CocoaElement): CocoaElement
 
@@ -1096,7 +1232,8 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     # (https://dom.spec.whatwg.org/#concept-node-pre-insert, step 4), and
     # AppKit cannot position a view relative to itself.
     reference = r.nextSibling(child)
-  detachLogically(child)
+  let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
+  let wasSelected = detachLogically(child)
   let pi = info(parent)
   if pi != nil:
     var idx = pi.children.len
@@ -1108,6 +1245,10 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     let ci = info(child)
     if ci != nil:
       ci.parent = parent
+  if isOptionIn(pi, info(child)):
+    # A menu item at the option's index, not a subview.
+    attachOption(parent, child, wasSelected, wasAttached)
+    return
   # Add to the NSView hierarchy at the same place. The Nim-side children
   # seq is what firstChild/nextSibling/parentNode traverse, but AppKit's
   # own `subviews` order is visible too: siblings are drawn (and
@@ -1129,11 +1270,15 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     arrangeBefore(parent, child, reference)
   if pi != nil and pi.externallyLaidOut:
     markLayoutMode(child, external = true)
+  refreshEnclosingOption(parent)
 
 proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   let pi = info(parent)
   if pi != nil and pi.kind == ekStack:
     unarrange(parent, child)
+  if isOptionIn(pi, info(child)):
+    # Before the logical removal: the item's index is the option's.
+    discard removeOptionItem(parent, child)
   removeFromSuperview(Id(child))
   if pi != nil:
     for i, c in pi.children:
@@ -1143,18 +1288,46 @@ proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   let ci = info(child)
   if ci != nil:
     ci.parent = CocoaElement(Id(nil))
+  refreshEnclosingOption(parent)
+
+proc optionAttributeChanged(node: CocoaElement; name: string; present: bool) =
+  ## Keeps the menu item of an option shown in a select in step with the
+  ## option's attributes: `label`, `value` and `data-value` feed its title
+  ## and value; `selected` selects it, and removing `selected` from the
+  ## selected option resets the select to its first option (the
+  ## selectedness setting algorithm, see "A select's options and its popup
+  ## menu").
+  let inf = info(node)
+  if inf == nil or inf.tag != "option" or inf.parent.isNil or
+      not isOptionIn(info(inf.parent), inf):
+    return
+  case name
+  of "label", "value", "data-value":
+    refreshOptionItem(node)
+  of "selected":
+    let btn = Id(inf.parent)
+    let idx = optionIndex(inf.parent, node)
+    if idx < 0: return
+    if present:
+      popUpSelectIndex(btn, idx)
+    elif popUpSelectedIndex(btn) == idx:
+      popUpSelectIndex(btn, 0)
+  else:
+    discard
 
 proc setAttribute*(r: CocoaRenderer; node: CocoaElement; name, value: string) =
   let inf = info(node)
   if inf != nil:
     inf.attributes[name] = value
   applyAttribute(node, name, value)
+  optionAttributeChanged(node, name, present = true)
 
 proc removeAttribute*(r: CocoaRenderer; node: CocoaElement; name: string) =
   let inf = info(node)
   if inf != nil:
     inf.attributes.del(name)
   removeAttributeImpl(node, name)
+  optionAttributeChanged(node, name, present = false)
 
 proc getAttribute*(r: CocoaRenderer; node: CocoaElement; name: string): string =
   ## Retrieve a previously-set attribute value by name.
@@ -1166,6 +1339,16 @@ proc getAttribute*(r: CocoaRenderer; node: CocoaElement; name: string): string =
 
 proc setTextContent*(r: CocoaRenderer; node: CocoaElement; text: string) =
   let inf = info(node)
+  if inf != nil and inf.tag == "option":
+    # An option is a plain NSView with no text of its own to set. As in
+    # the DOM, textContent replaces its children with the text
+    # (https://dom.spec.whatwg.org/#dom-node-textcontent); the text is kept
+    # Nim-side and becomes the option's label.
+    while inf.children.len > 0:
+      r.removeChild(node, inf.children[^1])
+    inf.ownText = text
+    refreshOptionItem(node)
+    return
   if inf != nil and inf.kind in {ekText, ekLabel, ekInput, ekSearch, ekSecureInput}:
     setStringValue(Id(node), text)
   elif inf != nil and inf.kind == ekButton:
@@ -1179,6 +1362,8 @@ proc setTextContent*(r: CocoaRenderer; node: CocoaElement; text: string) =
   elif inf != nil and inf.kind == ekStepper:
     let v = try: parseFloat(text) except: 0.0
     setStepperValue(Id(node), v)
+  # The text may be part of an option's label.
+  refreshEnclosingOption(node)
 
 proc setStyle*(r: CocoaRenderer; node: CocoaElement; prop, value: string) =
   applyStyle(node, prop, value)
@@ -1309,6 +1494,8 @@ proc treeTextContent*(r: CocoaRenderer; node: CocoaElement): string =
   # Buttons with no children: return button title
   if inf.kind == ekButton and inf.children.len == 0:
     return buttonTitle(Id(node))
+  # An option's own text (setTextContent) comes before its children's.
+  result.add inf.ownText
   # For all nodes with children (including buttons/labels): recurse
   for child in inf.children:
     result.add(r.treeTextContent(child))

@@ -97,10 +97,98 @@ proc popUpItemCount*(btn: Id): int =
   int(msgSendInt(btn, sel("numberOfItems")))
 
 proc popUpAddItem*(btn: Id, title: string) =
-  ## Add an item to the popup button.
+  ## Add an item to the popup button. Like `addItemWithTitle:` itself,
+  ## this first removes an item that already has `title`; use
+  ## `popUpInsertItem` to keep items with equal titles apart.
   let nsStr = toNSString(title)
   msgSendVoid(btn, sel("addItemWithTitle:"), nsStr)
   release(nsStr)
+
+# The procs below edit the popup's menu directly (`-[NSPopUpButton menu]`)
+# rather than through the button's title-based conveniences:
+# `addItemWithTitle:` and `insertItemWithTitle:atIndex:` remove any item
+# that already has the title, so two entries with the same text could not
+# both be shown.
+# https://developer.apple.com/documentation/appkit/nspopupbutton/insertitem(withtitle:at:)
+# https://developer.apple.com/documentation/appkit/nsmenu/insertitem(_:at:)
+
+proc popUpItemAt*(btn: Id, idx: int): Id =
+  ## The menu item at `idx`, or nil when `idx` is out of range.
+  if idx < 0 or idx >= popUpItemCount(btn):
+    return NilId
+  msgSend(btn, sel("itemAtIndex:"), clong(idx))
+
+proc popUpSetItemValue*(btn: Id, idx: int, value: string) =
+  ## Store `value` as the `representedObject` of the item at `idx`.
+  let item = popUpItemAt(btn, idx)
+  if item.isNil: return
+  let nsStr = toNSString(value)
+  msgSendVoid(item, sel("setRepresentedObject:"), nsStr)
+  release(nsStr)
+
+proc popUpItemValue*(btn: Id, idx: int): string =
+  ## The string stored with `popUpSetItemValue` ("" when there is none).
+  let item = popUpItemAt(btn, idx)
+  if item.isNil: return ""
+  toNimString(msgSend(item, sel("representedObject")))
+
+proc popUpSetItemTitle*(btn: Id, idx: int, title: string) =
+  ## Retitle the item at `idx` in place. The button shows the new title
+  ## if that item is the selected one.
+  let item = popUpItemAt(btn, idx)
+  if item.isNil: return
+  let nsStr = toNSString(title)
+  msgSendVoid(item, sel("setTitle:"), nsStr)
+  release(nsStr)
+  msgSendVoid(btn, sel("synchronizeTitleAndSelectedItem"))
+
+proc popUpItemTitle*(btn: Id, idx: int): string =
+  ## The title of the item at `idx` ("" when out of range).
+  let item = popUpItemAt(btn, idx)
+  if item.isNil: return ""
+  toNimString(msgSend(item, sel("title")))
+
+proc popUpInsertItem*(btn: Id, idx: int, title, value: string) =
+  ## Insert a new item titled `title`, carrying `value` as its
+  ## `representedObject`, at `idx` (clamped to the end). Existing items
+  ## with the same title are kept.
+  let menu = msgSend(btn, sel("menu"))
+  let at = max(0, min(idx, popUpItemCount(btn)))
+  let nsTitle = toNSString(title)
+  let empty = toNSString("")
+  # -[NSMenuItem initWithTitle:action:keyEquivalent:]; a nil action: the
+  # popup button's own target/action reports the choice.
+  let item = msgSend(msgSend(Id(cls("NSMenuItem")), sel("alloc")),
+                     sel("initWithTitle:action:keyEquivalent:"),
+                     nsTitle, NilId, empty)
+  release(nsTitle)
+  release(empty)
+  let nsValue = toNSString(value)
+  msgSendVoid(item, sel("setRepresentedObject:"), nsValue)
+  release(nsValue)
+  msgSendVoid(menu, sel("insertItem:atIndex:"), item, clong(at))
+  release(item)  # the menu retains it
+  msgSendVoid(btn, sel("synchronizeTitleAndSelectedItem"))
+
+proc popUpRemoveItemAt*(btn: Id, idx: int) =
+  ## Remove the item at `idx`; out-of-range indices are ignored.
+  if idx < 0 or idx >= popUpItemCount(btn): return
+  msgSendVoid(btn, sel("removeItemAtIndex:"), clong(idx))
+
+proc popUpItemTitles*(btn: Id): seq[string] =
+  ## The titles of all items, in menu order (`itemTitles`).
+  let titles = msgSend(btn, sel("itemTitles"))
+  for i in 0 ..< int(msgSendInt(titles, sel("count"))):
+    result.add toNimString(msgSend(titles, sel("objectAtIndex:"), clong(i)))
+
+proc popUpSelectedItem*(btn: Id): Id =
+  ## The selected menu item, or nil.
+  msgSend(btn, sel("selectedItem"))
+
+proc popUpIndexOfItem*(btn: Id, item: Id): int =
+  ## The index of `item` in the menu, or -1 when it is not there.
+  if item.isNil: return -1
+  int(msgSendInt(btn, sel("indexOfItem:"), item))
 
 # ---------------------------------------------------------------------------
 # NSSegmentedControl

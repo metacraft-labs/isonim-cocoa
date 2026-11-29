@@ -1,11 +1,18 @@
 ## Tests for CocoaRenderer — RendererBackend implementation (M2).
 
 import unittest
-import std/strutils
+import std/[strutils, hashes]
+import isonim/core/[owner, signals]
+import isonim/dsl/components
 import isonim_cocoa/objc_runtime
+import isonim_cocoa/foundation
 import isonim_cocoa/appkit/views
 import isonim_cocoa/appkit/autolayout
 import isonim_cocoa/renderer
+
+proc hash(e: CocoaElement): Hash =
+  ## `forEachKeyed` keys its reconcile table by node.
+  hashes.hash(cast[pointer](e))
 
 suite "CocoaRenderer - Element Creation":
   setup:
@@ -691,3 +698,259 @@ suite "CocoaRenderer - Integration":
     let middle = r.nextSibling(r.firstChild(list))
     r.removeChild(list, middle)
     check r.childCount(list) == 2
+
+# ===========================================================================
+# <select> options and the NSPopUpButton menu
+# ===========================================================================
+# A `select` is an NSPopUpButton. Its `option` children are not subviews:
+# each is shown as an item of the button's menu. The HTML list of options
+# is the select's `option` children in tree order
+# (https://html.spec.whatwg.org/multipage/form-elements.html#concept-select-option-list),
+# so after every tree operation the menu must hold exactly one item per
+# option child, in that order, titled by the option's label and carrying
+# its value. The checks read AppKit's own `itemTitles` and each item's
+# `representedObject`, not the renderer's bookkeeping.
+#
+# Selection follows the DOM's selectedness rules for a single-choice
+# select (https://html.spec.whatwg.org/multipage/form-elements.html#selectedness-setting-algorithm):
+# removing the selected option selects the first remaining one, an option
+# keeps its selectedness when it is moved, and an inserted option that is
+# selected becomes the select's only selected option.
+
+proc menuTitles(select: CocoaElement): seq[string] =
+  ## AppKit's `-[NSPopUpButton itemTitles]`, in menu order.
+  let titles = msgSend(Id(select), sel("itemTitles"))
+  for i in 0 ..< int(msgSendInt(titles, sel("count"))):
+    result.add toNimString(msgSend(titles, sel("objectAtIndex:"), clong(i)))
+
+proc menuValues(select: CocoaElement): seq[string] =
+  ## The `representedObject` of each menu item, in menu order.
+  let n = int(msgSendInt(Id(select), sel("numberOfItems")))
+  for i in 0 ..< n:
+    let item = msgSend(Id(select), sel("itemAtIndex:"), clong(i))
+    result.add toNimString(msgSend(item, sel("representedObject")))
+
+proc selectedTitle(select: CocoaElement): string =
+  ## AppKit's `titleOfSelectedItem` ("" when nothing is selected).
+  toNimString(msgSend(Id(select), sel("titleOfSelectedItem")))
+
+proc selectedIndex(select: CocoaElement): int =
+  int(msgSendInt(Id(select), sel("indexOfSelectedItem")))
+
+proc newOption(r: CocoaRenderer; text: string; value = ""): CocoaElement =
+  ## An `option` whose label is a text node child, as the DSL builds it,
+  ## with a `value` attribute when `value` is given.
+  result = r.createElement("option")
+  if value.len > 0:
+    r.setAttribute(result, "value", value)
+  r.appendChild(result, r.createTextNode(text))
+
+proc selectWith(r: CocoaRenderer;
+                texts: varargs[string]): tuple[select: CocoaElement;
+                                                options: seq[CocoaElement]] =
+  result.select = r.createElement("select")
+  for t in texts:
+    let o = r.newOption(t, t.toLowerAscii)
+    r.appendChild(result.select, o)
+    result.options.add o
+
+suite "CocoaRenderer - Select Options":
+  setup:
+    resetTree()
+
+  test "appendChild adds one item per option, titled by its text, carrying its value":
+    let r = CocoaRenderer()
+    let (s, _) = r.selectWith("Apple", "Banana", "Cherry")
+    check menuTitles(s) == @["Apple", "Banana", "Cherry"]
+    check menuValues(s) == @["apple", "banana", "cherry"]
+    # A single-choice select with no selected option selects the first.
+    check selectedIndex(s) == 0
+
+  test "options with the same text each keep their own item":
+    # `-[NSPopUpButton addItemWithTitle:]` removes an existing item with
+    # the same title; two options must still be two items.
+    let r = CocoaRenderer()
+    let (s, _) = r.selectWith("Same", "Same", "Other")
+    check menuTitles(s) == @["Same", "Same", "Other"]
+
+  test "an option without text is titled by its value":
+    let r = CocoaRenderer()
+    let s = r.createElement("select")
+    let o = r.createElement("option")
+    r.setAttribute(o, "data-value", "Solarized")
+    r.appendChild(s, o)
+    check menuTitles(s) == @["Solarized"]
+    check menuValues(s) == @["Solarized"]
+
+  test "appendChild of an option already in the select moves its item to the end":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.appendChild(s, opts[0])
+    check menuTitles(s) == @["Banana", "Cherry", "Apple"]
+    check r.childCount(s) == 3
+
+  test "removeChild removes the option's item":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.removeChild(s, opts[1])
+    check menuTitles(s) == @["Apple", "Cherry"]
+    check menuValues(s) == @["apple", "cherry"]
+
+  test "removing an unselected option keeps the selected one selected":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.setAttribute(opts[2], "selected", "selected")
+    check selectedTitle(s) == "Cherry"
+    r.removeChild(s, opts[0])
+    check selectedTitle(s) == "Cherry"
+    check selectedIndex(s) == 1
+
+  test "removing the selected option selects the first remaining one":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.setAttribute(opts[1], "selected", "selected")
+    check selectedTitle(s) == "Banana"
+    r.removeChild(s, opts[1])
+    check menuTitles(s) == @["Apple", "Cherry"]
+    check selectedTitle(s) == "Apple"
+
+  test "removing every option leaves an empty menu":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana")
+    for o in opts:
+      r.removeChild(s, o)
+    check menuTitles(s).len == 0
+    check selectedIndex(s) == -1
+
+  test "insertBefore adds the option's item at the reference's index":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Cherry")
+    r.setAttribute(opts[1], "selected", "selected")
+    let banana = r.newOption("Banana", "banana")
+    r.insertBefore(s, banana, opts[1])
+    check menuTitles(s) == @["Apple", "Banana", "Cherry"]
+    check menuValues(s) == @["apple", "banana", "cherry"]
+    check selectedTitle(s) == "Cherry"
+    let first = r.newOption("Avocado", "avocado")
+    r.insertBefore(s, first, opts[0])
+    check menuTitles(s) == @["Avocado", "Apple", "Banana", "Cherry"]
+    check selectedTitle(s) == "Cherry"
+    # A nil reference appends.
+    let last = r.newOption("Date", "date")
+    r.insertBefore(s, last, CocoaElement(Id(nil)))
+    check menuTitles(s) == @["Avocado", "Apple", "Banana", "Cherry", "Date"]
+
+  test "insertBefore of an attached option moves its item and keeps it selected":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.setAttribute(opts[2], "selected", "selected")
+    r.insertBefore(s, opts[2], opts[0])
+    check menuTitles(s) == @["Cherry", "Apple", "Banana"]
+    check selectedTitle(s) == "Cherry"
+    r.insertBefore(s, opts[2], CocoaElement(Id(nil)))
+    check menuTitles(s) == @["Apple", "Banana", "Cherry"]
+    check selectedTitle(s) == "Cherry"
+    # Before itself: the order does not change.
+    r.insertBefore(s, opts[1], opts[1])
+    check menuTitles(s) == @["Apple", "Banana", "Cherry"]
+
+  test "inserting a selected option selects it":
+    let r = CocoaRenderer()
+    let (s, _) = r.selectWith("Apple", "Banana")
+    let cherry = r.newOption("Cherry", "cherry")
+    r.setAttribute(cherry, "selected", "selected")
+    r.insertBefore(s, cherry, CocoaElement(Id(nil)))
+    check selectedTitle(s) == "Cherry"
+
+  test "moving an option to another select moves its item":
+    let r = CocoaRenderer()
+    let (a, aOpts) = r.selectWith("Apple", "Banana", "Cherry")
+    let (b, bOpts) = r.selectWith("Xigua", "Yuzu")
+    r.setAttribute(aOpts[1], "selected", "selected")
+    r.setAttribute(bOpts[1], "selected", "selected")
+    r.insertBefore(b, aOpts[1], bOpts[1])
+    check menuTitles(a) == @["Apple", "Cherry"]
+    check menuTitles(b) == @["Xigua", "Banana", "Yuzu"]
+    check menuValues(b) == @["xigua", "banana", "yuzu"]
+    # The old select lost its selected option and selects its first; the
+    # moved option keeps its selectedness and becomes the new select's
+    # selected option.
+    check selectedTitle(a) == "Apple"
+    check selectedTitle(b) == "Banana"
+    check pointer(r.parentNode(aOpts[1])) == pointer(b)
+
+  test "moving an option out of the select removes its item":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana")
+    let elsewhere = r.createElement("div")
+    r.appendChild(elsewhere, opts[0])
+    check menuTitles(s) == @["Banana"]
+    check selectedTitle(s) == "Banana"
+
+  test "text changes of an inserted option retitle its item":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana")
+    # The DSL updates a text node in place.
+    r.setTextContent(r.firstChild(opts[0]), "Apricot")
+    check menuTitles(s) == @["Apricot", "Banana"]
+    check selectedTitle(s) == "Apricot"
+    # textContent on the option replaces its children.
+    r.setTextContent(opts[1], "Blueberry")
+    check menuTitles(s) == @["Apricot", "Blueberry"]
+    check r.childCount(opts[1]) == 0
+    check r.treeTextContent(opts[1]) == "Blueberry"
+    # A text node added to an attached option extends the label.
+    r.appendChild(opts[1], r.createTextNode(" pie"))
+    check menuTitles(s) == @["Apricot", "Blueberry pie"]
+    # Removing it shortens the label again.
+    r.removeChild(opts[1], r.firstChild(opts[1]))
+    check menuTitles(s) == @["Apricot", "Blueberry"]
+
+  test "label and value attributes of an inserted option update its item":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana")
+    r.setAttribute(opts[0], "label", "Granny Smith")
+    check menuTitles(s) == @["Granny Smith", "Banana"]
+    r.removeAttribute(opts[0], "label")
+    check menuTitles(s) == @["Apple", "Banana"]
+    r.setAttribute(opts[1], "value", "b-42")
+    check menuValues(s) == @["apple", "b-42"]
+
+  test "the selected attribute selects the option's item":
+    let r = CocoaRenderer()
+    let (s, opts) = r.selectWith("Apple", "Banana", "Cherry")
+    r.setAttribute(opts[1], "selected", "selected")
+    check selectedIndex(s) == 1
+    check selectedTitle(s) == "Banana"
+
+  test "a keyed list of options reorders, adds and removes menu items":
+    let r = CocoaRenderer()
+    let items = createSignal(@["a", "b", "c"])
+    var s: CocoaElement
+    var disposeRoot: proc()
+    createRoot do(dispose: proc()):
+      disposeRoot = dispose
+      s = r.createElement("select")
+      forEachKeyed(r, s, proc(): seq[string] = items.val,
+        proc(item: proc(): string; index: proc(): int): CocoaElement =
+          let o = r.createElement("option")
+          r.setAttribute(o, "value", item())
+          r.appendChild(o, r.createTextNode(item().toUpperAscii))
+          if item() == "b":
+            r.setAttribute(o, "selected", "selected")
+          o)
+    check menuTitles(s) == @["A", "B", "C"]
+    check selectedTitle(s) == "B"
+    items.val = @["c", "a", "b"]
+    check menuTitles(s) == @["C", "A", "B"]
+    check menuValues(s) == @["c", "a", "b"]
+    check selectedTitle(s) == "B"
+    items.val = @["b", "d", "c"]
+    check menuTitles(s) == @["B", "D", "C"]
+    check selectedTitle(s) == "B"
+    items.val = @["d", "c"]
+    check menuTitles(s) == @["D", "C"]
+    check selectedTitle(s) == "D"
+    items.val = @[]
+    check menuTitles(s).len == 0
+    disposeRoot()
