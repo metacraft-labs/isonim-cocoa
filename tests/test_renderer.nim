@@ -880,6 +880,69 @@ suite "CocoaRenderer - Select Options":
     check selectedTitle(b) == "Banana"
     check pointer(r.parentNode(aOpts[1])) == pointer(b)
 
+  test "an option carrying selected, moved in from a non-select parent, is selected":
+    # HTML: an option's selectedness becomes true when it gets the
+    # `selected` attribute, wherever it is, and an option inserted into a
+    # select with its selectedness true becomes the select's only selected
+    # option (https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-selectedness).
+    let r = CocoaRenderer()
+    let (s, _) = r.selectWith("Apple", "Banana")
+    let holder = r.createElement("div")
+    let cherry = r.newOption("Cherry", "cherry")
+    r.appendChild(holder, cherry)
+    r.setAttribute(cherry, "selected", "selected")
+    r.appendChild(s, cherry)
+    check menuTitles(s) == @["Apple", "Banana", "Cherry"]
+    check selectedTitle(s) == "Cherry"
+    # The same through insertBefore, with the attribute set before the
+    # option was first attached.
+    let (s2, opts2) = r.selectWith("Apple", "Banana")
+    let date = r.newOption("Date", "date")
+    r.setAttribute(date, "selected", "selected")
+    r.appendChild(holder, date)
+    r.insertBefore(s2, date, opts2[1])
+    check menuTitles(s2) == @["Apple", "Date", "Banana"]
+    check selectedTitle(s2) == "Date"
+
+  test "an option keeps its selectedness through a non-select parent":
+    let r = CocoaRenderer()
+    let (a, aOpts) = r.selectWith("Apple", "Banana", "Cherry")
+    let (b, _) = r.selectWith("Xigua", "Yuzu")
+    let holder = r.createElement("div")
+    # Selected in `a`, parked in a div, then moved to `b`: still selected.
+    r.setAttribute(aOpts[1], "selected", "selected")
+    r.appendChild(holder, aOpts[1])
+    check selectedTitle(a) == "Apple"
+    r.appendChild(b, aOpts[1])
+    check selectedTitle(b) == "Banana"
+    # Deselected in `a` (another option became selected) although it still
+    # has the attribute: it is not selected in `b` either.
+    let (c, cOpts) = r.selectWith("Kiwi", "Lime")
+    r.setAttribute(aOpts[2], "selected", "selected")
+    r.setAttribute(aOpts[0], "selected", "selected")
+    check selectedTitle(a) == "Apple"
+    r.appendChild(holder, aOpts[2])
+    r.appendChild(c, aOpts[2])
+    check selectedTitle(c) == "Kiwi"
+    # The attribute removed while outside any select: not selected.
+    let (d, _) = r.selectWith("Mango", "Nectarine")
+    let plum = r.newOption("Plum", "plum")
+    r.appendChild(holder, plum)
+    r.setAttribute(plum, "selected", "selected")
+    r.removeAttribute(plum, "selected")
+    r.appendChild(d, plum)
+    check selectedTitle(d) == "Mango"
+    # Removed (not moved) while selected, then inserted elsewhere: still
+    # selected.
+    let (e, eOpts) = r.selectWith("Olive", "Pear")
+    let (f, _) = r.selectWith("Quince", "Rambutan")
+    r.setAttribute(eOpts[1], "selected", "selected")
+    r.removeChild(e, eOpts[1])
+    check selectedTitle(e) == "Olive"
+    r.appendChild(f, eOpts[1])
+    check selectedTitle(f) == "Pear"
+    discard cOpts
+
   test "moving an option out of the select removes its item":
     let r = CocoaRenderer()
     let (s, opts) = r.selectWith("Apple", "Banana")

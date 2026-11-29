@@ -85,6 +85,7 @@ type
     hasSizeConstraint: bool               # a width/height style installed a constraint
     externallyLaidOut: bool               # frames come from outside; see setExternallyLaidOut
     ownText: string                       # an `option`'s own text (setTextContent); see optionLabel
+    selectedness: bool                    # an `option`'s selectedness while in no select; see attachOption
 
 var elements: Table[pointer, ElementInfo]
 
@@ -1112,6 +1113,16 @@ proc isExternallyLaidOut*(r: CocoaRenderer; node: CocoaElement): bool =
 # within its select or to another select is selected there; and an option
 # that arrives selected (or gets the `selected` attribute) becomes the
 # only selected one.
+#
+# In a select the menu holds the selectedness: the selected item is the
+# selected option. An option in no select keeps its own (`selectedness` in
+# its info): what it had when it left a select, and, like any option, true
+# when it gets the `selected` attribute and false when it loses it
+# (https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-selectedness).
+# So an option that carries `selected` and is moved into a select from a
+# div is selected there, and one that left a select unselected is not.
+# (The spec's dirtiness flag, set once a script or the user changes the
+# selection, is not modelled: an attribute change always applies.)
 
 proc treeTextContent*(r: CocoaRenderer; node: CocoaElement): string
 
@@ -1239,6 +1250,8 @@ proc detachLogically(child: CocoaElement): bool {.discardable.} =
   let oldInfo = info(ci.parent)
   if isOptionIn(oldInfo, ci):
     result = removeOptionItem(ci.parent, child)
+    # Out of the select, the option keeps the selectedness it had there.
+    ci.selectedness = result
   if oldInfo != nil and oldInfo.kind == ekStack:
     # Leave the old list's arrangement before moving: the caller re-adds
     # the view where it belongs (and re-arranges it, for a move within a
@@ -1253,16 +1266,17 @@ proc detachLogically(child: CocoaElement): bool {.discardable.} =
   # The option that contained `child`, if any, has lost its text.
   refreshEnclosingOption(oldParent)
 
-proc attachOption(parent, child: CocoaElement; wasSelected, wasAttached: bool) =
+proc attachOption(parent, child: CocoaElement; wasSelected: bool) =
   ## The AppKit side of making `child`, already logically inserted into the
   ## select `parent`, one of its options: it leaves any superview (an option
   ## in a select is a menu item, not a subview) and its menu item is added.
-  ## It is selected if it was selected where it came from, or if it arrives
-  ## fresh with the `selected` attribute.
+  ## It is selected if its selectedness is true: it was selected in the
+  ## select it came from, or it comes from no select (a fresh option, or
+  ## one held by a div) with its selectedness set (see "A select's options
+  ## and its popup menu").
   removeFromSuperview(Id(child))
   let ci = info(child)
-  let selectIt = wasSelected or
-    (not wasAttached and ci != nil and ci.attributes.hasKey("selected"))
+  let selectIt = wasSelected or (ci != nil and ci.selectedness)
   insertOptionItem(parent, child, selectIt)
 
 proc splitBeingLeft(newParent, child: CocoaElement): CocoaElement =
@@ -1278,7 +1292,6 @@ proc splitBeingLeft(newParent, child: CocoaElement): CocoaElement =
 proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   ## Appends `child` as the last child of `parent`. A `child` that is
   ## already attached, to `parent` or elsewhere, is moved (DOM semantics).
-  let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
   let oldSplit = splitBeingLeft(parent, child)
   let movedWithin = pointer(superview(Id(child))) == pointer(parent)
   let wasSelected = detachLogically(child)
@@ -1290,7 +1303,7 @@ proc appendChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   if isOptionIn(pi, ci):
     pi.children.add(child)
     ci.parent = parent
-    attachOption(parent, child, wasSelected, wasAttached)
+    attachOption(parent, child, wasSelected)
     return
   addSubview(Id(parent), Id(child))
   if arrangesChildren(pi):
@@ -1324,7 +1337,6 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
     # (https://dom.spec.whatwg.org/#concept-node-pre-insert, step 4), and
     # AppKit cannot position a view relative to itself.
     reference = r.nextSibling(child)
-  let wasAttached = (let ci0 = info(child); ci0 != nil and not ci0.parent.isNil)
   let oldSplit = splitBeingLeft(parent, child)
   let movedWithin = pointer(superview(Id(child))) == pointer(parent)
   let wasSelected = detachLogically(child)
@@ -1341,7 +1353,7 @@ proc insertBefore*(r: CocoaRenderer; parent, child, reference: CocoaElement) =
       ci.parent = parent
   if isOptionIn(pi, info(child)):
     # A menu item at the option's index, not a subview.
-    attachOption(parent, child, wasSelected, wasAttached)
+    attachOption(parent, child, wasSelected)
     return
   # Add to the NSView hierarchy at the same place. The Nim-side children
   # seq is what firstChild/nextSibling/parentNode traverse, but AppKit's
@@ -1377,8 +1389,10 @@ proc removeChild*(r: CocoaRenderer; parent, child: CocoaElement) =
   if pi != nil and pi.kind == ekStack:
     unarrange(parent, child)
   if isOptionIn(pi, info(child)):
-    # Before the logical removal: the item's index is the option's.
-    discard removeOptionItem(parent, child)
+    # Before the logical removal: the item's index is the option's. The
+    # removed option keeps the selectedness it had in the select.
+    let wasSelected = removeOptionItem(parent, child)
+    info(child).selectedness = wasSelected
   removeFromSuperview(Id(child))
   if pi != nil:
     for i, c in pi.children:
@@ -1400,8 +1414,12 @@ proc optionAttributeChanged(node: CocoaElement; name: string; present: bool) =
   ## selectedness setting algorithm, see "A select's options and its popup
   ## menu").
   let inf = info(node)
-  if inf == nil or inf.tag != "option" or inf.parent.isNil or
-      not isOptionIn(info(inf.parent), inf):
+  if inf == nil or inf.tag != "option":
+    return
+  if inf.parent.isNil or not isOptionIn(info(inf.parent), inf):
+    # In no select, the option holds its selectedness itself.
+    if name == "selected":
+      inf.selectedness = present
     return
   case name
   of "label", "value", "data-value":
