@@ -241,6 +241,32 @@ proc uiSetPlaceholder*(tf: Id; placeholder: string) =
   release(nsStr)
 
 # ---------------------------------------------------------------------------
+# UIControl target-action
+# ---------------------------------------------------------------------------
+#
+# The `UIControl.Event` bits a control sends its target-actions for.
+# https://developer.apple.com/documentation/uikit/uicontrol/event
+
+const
+  UIControlEventTouchUpInside* = culong(1) shl 6
+  UIControlEventValueChanged* = culong(1) shl 12
+  UIControlEventEditingDidBegin* = culong(1) shl 16
+  UIControlEventEditingChanged* = culong(1) shl 17
+    ## A text field's text changed by the user (typing, paste, dictation).
+    ## Not sent when the text is set programmatically (`setText:`).
+  UIControlEventEditingDidEnd* = culong(1) shl 18
+
+proc uiControlAddTarget*(control: Id; target: Id; action: Sel;
+                         events: culong) =
+  ## `-[UIControl addTarget:action:forControlEvents:]`. The control does
+  ## not retain `target`, so the caller keeps it alive.
+  {.emit: """
+  ((void(*)(id, SEL, id, SEL, unsigned long))objc_msgSend)(
+    `control`, sel_registerName("addTarget:action:forControlEvents:"),
+    `target`, `action`, `events`);
+  """.}
+
+# ---------------------------------------------------------------------------
 # UITapGestureRecognizer
 # ---------------------------------------------------------------------------
 

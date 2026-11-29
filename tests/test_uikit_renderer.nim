@@ -19,6 +19,11 @@
 ##   `subviews` must all agree after a move: no duplicate entry in the new
 ##   parent, no stale entry left in the old one.
 ##
+## - an `input` listener on a text field runs when the user edits it: the
+##   renderer registers it with UIKit for the field's editing-changed
+##   event, which is sent for typing and not for `setText:`, so the
+##   ViewModel can hold what was typed.
+##
 ## NO MOCKS: real UIKit views created on the process's main thread.
 
 import std/[tables, unittest]
@@ -27,6 +32,7 @@ import isonim/layout/layout_engine
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/uikit/views
 import isonim_cocoa/uikit_renderer
+import isonim_cocoa/testing/uikit_events
 
 proc logicalOrder(r: UIKitRenderer; parent: UIKitElement): seq[pointer] =
   ## The children of `parent` as the renderer's own tree walk sees them.
@@ -254,3 +260,28 @@ suite "UIKitRenderer - Moving Attached Children":
     check engine.getLayout(handle(a)).y == 20.0
     check r.logicalOrder(parent) == ptrs(c, b, a)
     check uikitOrder(parent) == ptrs(c, b, a)
+
+suite "UIKitRenderer - text field edits":
+  setup:
+    resetUITree()
+
+  test "an input listener runs when UIKit sends the field's editing-changed event":
+    let r = UIKitRenderer()
+    let field = r.createElement("input")
+    var seen: seq[string]
+    r.addEventListener(field, "input", proc() = seen.add r.textContent(field))
+    # What the keyboard does: the text changes, then UIKit sends the event.
+    uiTextFieldSetText(Id(field), "abc")
+    check deliverControlEvent(Id(field), UIControlEventEditingChanged) == 1
+    check seen == @["abc"]
+    # Only for edits: ending the edit is the `change` event, not `input`.
+    check deliverControlEvent(Id(field), UIControlEventEditingDidEnd) == 0
+
+  test "a change listener runs when the edit ends":
+    let r = UIKitRenderer()
+    let field = r.createElement("input")
+    var ended = 0
+    r.addEventListener(field, "change", proc() = inc ended)
+    check deliverControlEvent(Id(field), UIControlEventEditingChanged) == 0
+    check deliverControlEvent(Id(field), UIControlEventEditingDidEnd) == 1
+    check ended == 1

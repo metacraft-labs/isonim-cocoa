@@ -17,6 +17,9 @@
 ##   pumped, and the main run-loop observer the mount installs does pump
 ##   it (UIKit runs no Nim event loop, so without it a tap changes
 ##   nothing);
+## - text typed into the field is what Add saves: the field's edits reach
+##   the ViewModel's draft, delivered through the target-actions UIKit
+##   holds for the field and the button;
 ## - unmounting disposes the ViewModel and detaches the views, and the C
 ##   ABI pair `isonim_task_start` / `isonim_task_stop` does the same.
 ##
@@ -27,6 +30,7 @@
 import std/unittest
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/uikit/views
+import isonim_cocoa/testing/uikit_events
 import task_app/main_ios
 import nim_everywhere/async_compat
 
@@ -156,6 +160,27 @@ suite "iOS task app entry":
       # The new row was laid out by the pump, below the others.
       check frameOf(rs[3]).size.height > 0
       check frameOf(rs[3]).origin.y > frameOf(rs[2]).origin.y
+    unmountTaskApp(m)
+
+  test "text typed into the field is what Add saves":
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom,
+                         pumpOnMainRunLoop = false)
+    let field = leavesFor(m.vm).inputNode
+    # What the keyboard does: the field's text changes, then UIKit sends
+    # the field's editing-changed event. Then the user taps Add.
+    uiTextFieldSetText(Id(field), "Typed on the keyboard")
+    check deliverControlEvent(Id(field), UIControlEventEditingChanged) == 1
+    check deliverControlEvent(Id(leavesFor(m.vm).addBtn),
+                              UIControlEventTouchUpInside) == 1
+    pumpTaskApp(m)
+    check totalCount(m.vm) == 4
+    let rs = rows(m)
+    check rs.len == 4
+    if rs.len == 4:
+      check rowLabel(rs[3]) == "Typed on the keyboard"
+    # Saved: the ViewModel clears the draft, and the field shows it.
+    check uiTextFieldGetText(Id(field)) == ""
     unmountTaskApp(m)
 
   test "the mount's main run-loop observer pumps the app":

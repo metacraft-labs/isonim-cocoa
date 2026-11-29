@@ -550,6 +550,17 @@ proc addEventListener*(r: UIKitRenderer; node: UIKitElement; event: string;
     else:
       # UITapGestureRecognizer for generic views
       uiAddTapGesture(Id(node), target, sel("callbackAction:"))
+  of "input", "change":
+    if inf != nil and inf.kind == uekInput:
+      # A text field reports edits through target-action: `input` on every
+      # change the user makes (UIKit does not send it for `setText:`, so a
+      # listener that writes the text back to `value` does not loop), and
+      # `change` once the edit ends, as the DOM's `input` and `change`
+      # events do. https://developer.apple.com/documentation/uikit/uicontrol/event
+      let events =
+        if event == "input": UIControlEventEditingChanged
+        else: UIControlEventEditingDidEnd
+      uiControlAddTarget(Id(node), target, sel("callbackAction:"), events)
   else:
     discard
 
