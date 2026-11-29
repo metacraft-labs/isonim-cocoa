@@ -32,12 +32,21 @@ proc newNSTabView*(): Id =
 
 proc tabViewAddTab*(tv: Id; label: string; contentView: Id) =
   ## Create an NSTabViewItem, set its label and view, add to tab view.
+  ##
+  ## Ownership: ``alloc``/``init`` returns the item with a +1 reference that
+  ## this proc owns, and ``-[NSTabView addTabViewItem:]`` retains the item
+  ## for as long as the tab view holds it. The local reference is therefore
+  ## released once the item is added, leaving the tab view as its sole
+  ## owner, so removing the tab deallocates it. ``contentView`` is retained
+  ## by the item (``setView:``); the caller keeps its own reference to it.
+  ## https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/MemoryMgmt/Articles/mmRules.html
   let item = allocInit("NSTabViewItem")
   let nsLabel = toNSString(label)
   msgSendVoid(item, sel("setLabel:"), nsLabel)
   release(nsLabel)
   msgSendVoid(item, sel("setView:"), contentView)
   msgSendVoid(tv, sel("addTabViewItem:"), item)
+  release(item)
 
 proc tabViewTabCount*(tv: Id): int =
   ## Number of tabs.

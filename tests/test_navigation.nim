@@ -73,6 +73,47 @@ suite "NSTabView":
     r.fireEvent(tv, "change")
     check switched
 
+# The Objective-C runtime's weak references, used to observe deallocation
+# without reading `retainCount` (which Apple documents as meaningless for
+# this purpose). A weak reference reads nil once its object is deallocated.
+# https://clang.llvm.org/docs/AutomaticReferenceCounting.html#runtime-support
+proc objc_initWeak(location: ptr Id; value: Id): Id {.importc, cdecl.}
+proc objc_loadWeakRetained(location: ptr Id): Id {.importc, cdecl.}
+proc objc_destroyWeak(location: ptr Id) {.importc, cdecl.}
+proc objc_autoreleasePoolPush(): pointer {.importc, cdecl.}
+proc objc_autoreleasePoolPop(pool: pointer) {.importc, cdecl.}
+
+suite "NSTabView - ownership":
+  test "an NSTabViewItem is deallocated once removed from its tab view":
+    # `tabViewAddTab` creates the item with alloc/init (+1) and NSTabView
+    # retains it in `addTabViewItem:`. If the helper kept its own +1, the
+    # item would outlive its removal from the tab view. The pool drains
+    # anything AppKit autoreleased while adding or removing it.
+    var weakItem: Id
+    let pool = objc_autoreleasePoolPush()
+    let tv = newNSTabView()
+    let content = allocInit("NSView")
+    tabViewAddTab(tv, "Only", content)
+    let item = msgSend(tv, sel("tabViewItemAtIndex:"), clong(0))
+    discard objc_initWeak(addr weakItem, item)
+    # Positive control: while the tab view holds the item, the weak
+    # reference must still reach it, so a nil read below can only mean the
+    # removal deallocated it (and an over-release would already show here).
+    check tabViewTabCount(tv) == 1
+    let held = objc_loadWeakRetained(addr weakItem)
+    check pointer(held) == pointer(item)
+    if not held.isNil:
+      release(held)
+    msgSendVoid(tv, sel("removeTabViewItem:"), item)
+    release(content)
+    release(tv)
+    objc_autoreleasePoolPop(pool)
+    let alive = objc_loadWeakRetained(addr weakItem)
+    check alive.isNil
+    if not alive.isNil:
+      release(alive)
+    objc_destroyWeak(addr weakItem)
+
 # ===========================================================================
 # NSSplitView
 # ===========================================================================
