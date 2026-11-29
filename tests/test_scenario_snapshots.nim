@@ -24,6 +24,11 @@ import isonim_cocoa/renderer
 import isonim_cocoa/objc_runtime
 import isonim_cocoa/testing/snapshots
 
+# The goldens are only comparable from a binary linked against the macOS SDK
+# they were generated with (see `GoldenMacosSdk`); under another SDK every
+# scenario differs. Stop here with that reason instead of seven mismatches.
+requireGoldenSdk()
+
 # Branded theme is set inside renderTaskApp, but set it here too for clarity.
 setTheme(isoTheme())
 

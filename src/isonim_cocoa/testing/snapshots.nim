@@ -40,6 +40,117 @@ type
     message*: string
 
 # ---------------------------------------------------------------------------
+# Linked macOS SDK
+# ---------------------------------------------------------------------------
+#
+# AppKit keeps old drawing behaviour for binaries linked against an older SDK
+# ("linked-on-or-after" checks), so the same view draws differently depending
+# on the SDK the test binary was LINKED with, not only on the macOS it runs
+# on. Measured on macOS 26.5: linked against SDK 26, an NSTextField's
+# placeholder is drawn twice in an offscreen capture, and every branded
+# scenario snapshot differs from goldens made with SDK 14.4. The SDK is
+# recorded in the executable's LC_BUILD_VERSION load command, so it is read
+# from there at run time rather than trusted from the build environment.
+# https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h
+
+const GoldenMacosSdk* = "14.4"
+  ## The macOS SDK the golden files in `tests/golden/` were generated with:
+  ## the one the flake's dev shell links against (`nix develop`). Update it
+  ## together with the goldens when they are regenerated with another SDK.
+
+type
+  MachHeader64 {.importc: "struct mach_header_64",
+                 header: "<mach-o/loader.h>".} = object
+    magic: uint32
+    ncmds: uint32
+    sizeofcmds: uint32
+  LoadCommand {.importc: "struct load_command",
+                header: "<mach-o/loader.h>".} = object
+    cmd: uint32
+    cmdsize: uint32
+  BuildVersionCommand {.importc: "struct build_version_command",
+                        header: "<mach-o/loader.h>".} = object
+    platform: uint32
+    sdk: uint32
+  VersionMinCommand {.importc: "struct version_min_command",
+                      header: "<mach-o/loader.h>".} = object
+    sdk: uint32
+
+var
+  mhMagic64 {.importc: "MH_MAGIC_64", header: "<mach-o/loader.h>".}: uint32
+  lcBuildVersion {.importc: "LC_BUILD_VERSION",
+                   header: "<mach-o/loader.h>".}: uint32
+  lcVersionMinMacosx {.importc: "LC_VERSION_MIN_MACOSX",
+                       header: "<mach-o/loader.h>".}: uint32
+  platformMacos {.importc: "PLATFORM_MACOS",
+                  header: "<mach-o/loader.h>".}: uint32
+
+proc dyldImageHeader(index: uint32): ptr MachHeader64
+  {.importc: "_dyld_get_image_header", header: "<mach-o/dyld.h>".}
+  ## Image 0 is the main executable.
+
+proc formatSdkVersion(v: uint32): string =
+  ## Load commands encode a version as `xxxx.yy.zz` in nibbles
+  ## (major in the high 16 bits). The patch level is shown only when set,
+  ## as `xcrun --show-sdk-version` does.
+  result = $(v shr 16) & "." & $((v shr 8) and 0xff'u32)
+  if (v and 0xff'u32) != 0:
+    result.add("." & $(v and 0xff'u32))
+
+proc linkedMacosSdk*(): string =
+  ## The macOS SDK version the running executable was linked against, read
+  ## from its own Mach-O load commands (`LC_BUILD_VERSION`, or the older
+  ## `LC_VERSION_MIN_MACOSX`). Empty when the header carries neither.
+  let header = dyldImageHeader(0)
+  if header.isNil or header.magic != mhMagic64:
+    return ""
+  var p = cast[uint](header) + uint(sizeof(MachHeader64))
+  let last = p + uint(header.sizeofcmds)
+  for _ in 0'u32 ..< header.ncmds:
+    if p + uint(sizeof(LoadCommand)) > last:
+      break
+    let lc = cast[ptr LoadCommand](p)
+    if lc.cmdsize < uint32(sizeof(LoadCommand)) or p + uint(lc.cmdsize) > last:
+      break
+    if lc.cmd == lcBuildVersion and
+        lc.cmdsize >= uint32(sizeof(BuildVersionCommand)):
+      let bv = cast[ptr BuildVersionCommand](p)
+      if bv.platform == platformMacos:
+        return formatSdkVersion(bv.sdk)
+    elif lc.cmd == lcVersionMinMacosx and
+        lc.cmdsize >= uint32(sizeof(VersionMinCommand)):
+      return formatSdkVersion(cast[ptr VersionMinCommand](p).sdk)
+    p += uint(lc.cmdsize)
+  ""
+
+proc goldenSdkMismatch*(): string =
+  ## Empty when this binary is linked against `GoldenMacosSdk`; otherwise a
+  ## message saying which SDK it was linked against and how to get the right
+  ## one. Golden comparisons made under another SDK fail for reasons that
+  ## have nothing to do with the code under test.
+  let linked = linkedMacosSdk()
+  if linked == GoldenMacosSdk:
+    return ""
+  let found = if linked.len == 0: "an SDK this test could not read from " &
+                "its own LC_BUILD_VERSION load command"
+              else: "macOS SDK " & linked
+  "this test binary is linked against " & found & ", but the golden " &
+    "snapshots were generated with macOS SDK " & GoldenMacosSdk & ". " &
+    "AppKit draws differently depending on the SDK a binary is linked " &
+    "against, so the comparison would fail for reasons unrelated to the " &
+    "code under test. Build and run it inside the flake's dev shell " &
+    "(`nix develop -c just test-scenarios`), or regenerate the goldens " &
+    "and update GoldenMacosSdk together."
+
+proc requireGoldenSdk*() =
+  ## Stop the test program with a clear message unless it is linked against
+  ## the SDK the goldens were generated with. Call it before any capture.
+  let mismatch = goldenSdkMismatch()
+  if mismatch.len > 0:
+    stderr.writeLine("snapshot SDK check failed: " & mismatch)
+    quit(1)
+
+# ---------------------------------------------------------------------------
 # Bitmap capture
 # ---------------------------------------------------------------------------
 
