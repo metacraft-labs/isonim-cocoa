@@ -151,7 +151,10 @@ test-scenarios:
 
 # Run the UIKit renderer suites on the iOS simulator: `UIKitRenderer`'s tree
 # operations checked against UIKit's own `subviews`, and IsoNim's loading
-# boundary conformance suite over the UIKit `Loading`. They import UIKit, so
+# boundary conformance suite over the UIKit `Loading`, and the task app entry
+# the iOS app's Nim-driven targets link (`test_ios_task_entry`, which also
+# needs the `../isonim-examples` and `../isonim-render-serve` siblings, as
+# `build-nim-ios-task.sh` does). They import UIKit, so
 # they cannot link for macOS: `scripts/test-ios-sim.sh` cross-compiles each
 # as an iOS simulator executable with Xcode's clang and runs it with
 # `xcrun simctl spawn` on an available iPhone simulator (booting it, and
@@ -159,7 +162,7 @@ test-scenarios:
 # name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
 # fails the recipe. Runs inside or outside the dev shell.
 test-ios-sim:
-    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim
+    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_ios_task_entry.nim
 
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
@@ -282,16 +285,34 @@ deploy-native: xcode-generate
     echo "Native app deployed"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Nim static library (for branded variant)
+# Nim static library (for the Nim-driven Branded and NimNative targets)
 # ─────────────────────────────────────────────────────────────────────────────
+#
+# Both targets run the IsoNim task app from its iOS composition root in
+# isonim-examples (`task_app/main_ios.nim`) and link `build/libtask_app_ios.a`.
 
-# Build Nim branded app as static library for iOS device (ARM64)
+# Build the task app as a static library for an iOS device (ARM64)
 build-nim-ios:
     ./build-nim-ios.sh device
 
-# Build Nim branded app as static library for iOS Simulator
+# Build the task app as a static library for the iOS Simulator
 build-nim-sim:
     ./build-nim-ios.sh sim
+
+# Build the Nim-driven app targets (Branded and NimNative) for the iOS
+# Simulator against a freshly built simulator library (env -i avoids Nix
+# linker pollution).
+xcode-build-nim-sim: build-nim-sim xcode-generate
+    for scheme in Branded NimNative; do \
+      /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+        DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+        /usr/bin/xcodebuild build \
+          -project IsoNimCocoa.xcodeproj \
+          -scheme "$scheme" \
+          -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+          -configuration Debug \
+          2>&1 | tail -3; \
+    done
 
 # Deploy branded (IsoNim theme) app to iPhone
 deploy-branded: build-nim-ios xcode-generate
@@ -319,12 +340,13 @@ deploy-both: deploy-native deploy-branded
 # Stream variant — IsoNim editor pbIos backend device side
 # ─────────────────────────────────────────────────────────────────────────────
 #
-# The Stream scheme builds a sibling iOS app that boots the Nim branded
-# UI *and* publishes an F-packet TCP listener on port 8200, advertised
+# The Stream scheme builds a sibling iOS app that boots the Nim task app
+# *and* publishes an F-packet TCP listener on port 8200, advertised
 # over Bonjour as `_isonim-stream._tcp.`. The editor's pbIos launcher
 # (host side, work in progress) discovers and connects to it.
 #
-# Pipeline: build-nim-ios (libisonim_app.a) → xcodegen → xcodebuild
+# Pipeline: build-nim-ios-task (libtask_app_ios.a) and
+# build-nim-ios-settings (libsettings_app_ios.a) → xcodegen → xcodebuild
 # Stream → devicectl install / launch.
 
 # Stream-specific iPhone identifier (iPhone 14, "iPhone").
@@ -354,10 +376,10 @@ build-nim-ios-task:
 # Build the Stream variant for device (ARM64, signed). Mirrors
 # `deploy-branded`'s prelude: Nim → C → static lib → xcodebuild.
 #
-# Wave W-4 fix: build all three Nim libraries the Stream app's
-# view controller may dispatch into (legacy branded, task, settings)
-# before xcodebuild so the linker always sees up-to-date object code.
-build-stream: build-nim-ios build-nim-ios-task build-nim-ios-settings xcode-generate
+# Builds both Nim libraries the Stream app's view controller may
+# dispatch into (task, settings) before xcodebuild so the linker always
+# sees up-to-date object code.
+build-stream: build-nim-ios-task build-nim-ios-settings xcode-generate
     #!/usr/bin/env bash
     set -euo pipefail
     /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \

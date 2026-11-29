@@ -21,7 +21,9 @@
 ##      recipe that loops over stems is read as the files it runs.
 ##   3. Every `tests/test_*.nim` on disk must be counted, except the suites in
 ##      `TestAllOnly`.  Those need the `../isonim` sibling's full component
-##      set and render through it, or need Xcode's iOS simulator, so they
+##      set and render through it, or need Xcode's iOS simulator (and, for
+##      the iOS task app entry, the `../isonim-examples` and
+##      `../isonim-render-serve` siblings), so they
 ##      run in `just test-all`, not `just test`; for them the same probe is
 ##      run on `just --dry-run test-all`, and each must be reached there.  A
 ##      file reached by neither
@@ -45,13 +47,16 @@ const
   TestAllOnly = ["tests/test_cross_renderer.nim",
                  "tests/test_scenario_snapshots.nim",
                  "tests/test_uikit_renderer.nim",
-                 "tests/test_uikit_loading_boundary_conformance.nim"]
+                 "tests/test_uikit_loading_boundary_conformance.nim",
+                 "tests/test_ios_task_entry.nim"]
     ## Suites run by `just test-all` instead of `just test`.  Keep this list
     ## short and say why a suite is on it:
     ## - cross renderer and scenario snapshots (`test-cross`,
     ##   `test-scenarios`): render through the isonim sibling's components;
-    ## - the two UIKit suites (`test-ios-sim`): import UIKit, so they run on
-    ##   the iOS simulator, which `just test`'s hosts (the CI legs) lack.
+    ## - the three UIKit suites (`test-ios-sim`): import UIKit, so they run
+    ##   on the iOS simulator, which `just test`'s hosts (the CI legs) lack;
+    ##   the iOS task app entry also needs the isonim-examples and
+    ##   isonim-render-serve siblings.
   IosSimRunner = "scripts/test-ios-sim.sh"
     ## Runs every `tests/test_*.nim` it is given, on the iOS simulator.
 

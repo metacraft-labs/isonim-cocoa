@@ -344,7 +344,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_native",
+					"-ltask_app_ios",
 					"-lobjc",
 					"-lc++",
 				);
@@ -426,7 +426,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_native",
+					"-ltask_app_ios",
 					"-lobjc",
 					"-lc++",
 				);
@@ -491,7 +491,6 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_app",
 					"-ltask_app_ios",
 					"-lsettings_app_ios",
 					"-lobjc",
@@ -587,7 +586,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_app",
+					"-ltask_app_ios",
 					"-lobjc",
 					"-lc++",
 				);
@@ -614,7 +613,6 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_app",
 					"-ltask_app_ios",
 					"-lsettings_app_ios",
 					"-lobjc",
@@ -720,7 +718,7 @@
 					"$(PROJECT_DIR)/build",
 				);
 				OTHER_LDFLAGS = (
-					"-lisonim_app",
+					"-ltask_app_ios",
 					"-lobjc",
 					"-lc++",
 				);

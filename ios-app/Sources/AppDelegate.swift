@@ -13,8 +13,9 @@ struct AppTheme {
     let border: UIColor
     let inputBackground: UIColor
 
-    #if THEME_BRANDED || THEME_BASELINE || THEME_NIM_NATIVE
-    // isoTheme branded colors — used by both Branded (Nim) and Baseline (Swift) variants
+    #if THEME_BASELINE
+    // isoTheme branded colors for the Baseline (pure Swift) variant. The
+    // Nim-driven variants draw their own UI and use no AppTheme.
     static let current = AppTheme(
         primary: UIColor(red: 0x63/255.0, green: 0x66/255.0, blue: 0xF1/255.0, alpha: 1),     // #6366F1
         background: UIColor(red: 0xF8/255.0, green: 0xFA/255.0, blue: 0xFC/255.0, alpha: 1),   // #F8FAFC
@@ -66,15 +67,23 @@ struct BrandedDimensions {
     static let deleteIconSize: CGFloat = 20
 }
 
-#if THEME_BRANDED
+#if THEME_BRANDED || THEME_NIM_NATIVE
 
-// Nim-powered branded variant: thin Swift shell + isonim_start()
-// The entire UI is driven by the Nim library via CoreGraphics.
+// Nim-powered variants: thin Swift shell around the IsoNim task app.
+// Both targets link `libtask_app_ios.a`, built by `build-nim-ios-task.sh`
+// from the task app's iOS composition root in isonim-examples
+// (`task_app/main_ios.nim`): a ViewModel over the real task service,
+// rendered with native UIKit controls (UISwitch, UISegmentedControl).
+// The Nim side owns the whole UI under the root view it is given.
 
-// C function exported from Nim — drives the entire branded UI.
-@_silgen_name("isonim_start")
-func isonim_start(_ rootView: UnsafeMutableRawPointer, _ width: Double, _ height: Double,
-                   _ safeTop: Double, _ safeBottom: Double)
+// C functions exported from Nim. `isonim_task_start` mounts the app into
+// `rootView`; `isonim_task_stop` disposes it (the reactive root, the
+// ViewModel, the run-loop observer) and detaches its views.
+@_silgen_name("isonim_task_start")
+func isonim_task_start(_ rootView: UnsafeMutableRawPointer, _ width: Double, _ height: Double,
+                       _ safeTop: Double, _ safeBottom: Double)
+@_silgen_name("isonim_task_stop")
+func isonim_task_stop()
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -86,9 +95,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         window = UIWindow(frame: UIScreen.main.bounds)
         let rootView = UIView(frame: UIScreen.main.bounds)
+        // The task app's screen background, so the safe-area margins
+        // outside the Nim root match it.
         rootView.backgroundColor = UIColor(
-            red: 0xF8/255.0, green: 0xFA/255.0,
-            blue: 0xFC/255.0, alpha: 1)  // isoTheme background
+            red: 0x0F/255.0, green: 0x0F/255.0,
+            blue: 0x17/255.0, alpha: 1)
 
         let vc = UIViewController()
         vc.view = rootView
@@ -101,51 +112,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Hand control to Nim
         let ptr = Unmanaged.passUnretained(rootView).toOpaque()
         let bounds = UIScreen.main.bounds
-        isonim_start(ptr, Double(bounds.width), Double(bounds.height),
-                     Double(safeInsets.top), Double(safeInsets.bottom))
+        isonim_task_start(ptr, Double(bounds.width), Double(bounds.height),
+                          Double(safeInsets.top), Double(safeInsets.bottom))
 
         return true
     }
-}
 
-#elseif THEME_NIM_NATIVE
-
-// Nim-powered native controls variant: thin Swift shell + isonim_native_start()
-// The entire UI is driven by Nim using native platform controls (UISwitch, etc.).
-
-@_silgen_name("isonim_native_start")
-func isonim_native_start(_ rootView: UnsafeMutableRawPointer, _ width: Double, _ height: Double,
-                          _ safeTop: Double, _ safeBottom: Double)
-
-@main
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-        window = UIWindow(frame: UIScreen.main.bounds)
-        let rootView = UIView(frame: UIScreen.main.bounds)
-        rootView.backgroundColor = UIColor(
-            red: 0xF8/255.0, green: 0xFA/255.0,
-            blue: 0xFC/255.0, alpha: 1)  // isoTheme background
-
-        let vc = UIViewController()
-        vc.view = rootView
-        window?.rootViewController = vc
-        window?.makeKeyAndVisible()
-
-        // Get safe area insets after window is visible
-        let safeInsets = window?.safeAreaInsets ?? .zero
-
-        // Hand control to Nim (native controls variant)
-        let ptr = Unmanaged.passUnretained(rootView).toOpaque()
-        let bounds = UIScreen.main.bounds
-        isonim_native_start(ptr, Double(bounds.width), Double(bounds.height),
-                            Double(safeInsets.top), Double(safeInsets.bottom))
-
-        return true
+    func applicationWillTerminate(_ application: UIApplication) {
+        isonim_task_stop()
     }
 }
 

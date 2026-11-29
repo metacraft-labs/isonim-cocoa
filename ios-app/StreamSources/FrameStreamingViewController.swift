@@ -1,16 +1,13 @@
 import UIKit
 
-// C-ABI entry points implemented in Nim. The Stream app links three
-// possible Nim libraries; only one of them is invoked per launch
-// according to the `ISONIM_DEMO` environment variable. Default falls
-// back to the legacy branded scene (`isonim_start`) so existing
-// deployments continue to work without the env var.
+// C-ABI entry points implemented in Nim. The Stream app links two
+// Nim libraries; only one of them is invoked per launch according to the
+// `ISONIM_DEMO` environment variable (default `task`).
 //
-// - `isonim_task_start`     → libtask_app_ios.a (M-EVP-14 iOS port of
-//                             the seeded TaskAppVM demo).
+// - `isonim_task_start`     → libtask_app_ios.a (the task app's
+//                             ViewModel over a task store).
 // - `isonim_settings_start` → libsettings_app_ios.a (the SettingsVM
 //                             demo with the brief's catalog).
-// - `isonim_start`          → libisonim_app.a (legacy branded scene).
 @_silgen_name("isonim_task_start")
 private func isonim_task_start(_ rootView: UnsafeMutableRawPointer,
                                _ width: Double, _ height: Double,
@@ -20,7 +17,7 @@ private func isonim_settings_start(_ rootView: UnsafeMutableRawPointer,
                                    _ width: Double, _ height: Double,
                                    _ saTop: Double, _ saBottom: Double)
 
-/// Hosts the Nim-rendered branded UI **and** drives the frame-readback
+/// Hosts the Nim-rendered UI **and** drives the frame-readback
 /// loop. Pixels are pulled with `UIGraphicsImageRenderer` once per
 /// `CADisplayLink` tick (rate-limited to ~12-15 fps to stay under the
 /// "12-15 fps" envelope quoted in the spec for IsoNim's pbIos backend)
@@ -55,11 +52,8 @@ final class FrameStreamingViewController: UIViewController {
         // the `ISONIM_DEMO` env var the screenshot tool injects via
         // `xcrun devicectl process launch --environment-variables`.
         //
-        //   - `task`     → seeded TaskAppVM demo (M-EVP-14)
         //   - `settings` → seeded SettingsVM demo
-        //   - (unset)    → legacy branded scene (preserves the manual
-        //                  Stream-app deployment path so a user who
-        //                  taps the icon still sees something useful).
+        //   - anything else, or unset → the task app
         //
         // We stick to a single bundle id (Personal Team caps the dev
         // account at 3 active provisioned apps) and route inside the
@@ -69,19 +63,14 @@ final class FrameStreamingViewController: UIViewController {
         let insets = view.safeAreaInsets
         let ptr = Unmanaged.passUnretained(view).toOpaque()
         let demo = ProcessInfo.processInfo.environment["ISONIM_DEMO"] ?? "task"
-        switch demo {
-        case "settings":
+        if demo == "settings" {
             isonim_settings_start(ptr,
                                   Double(bounds.width), Double(bounds.height),
                                   Double(insets.top), Double(insets.bottom))
-        case "task":
+        } else {
             isonim_task_start(ptr,
                               Double(bounds.width), Double(bounds.height),
                               Double(insets.top), Double(insets.bottom))
-        default:
-            isonim_start(ptr,
-                         Double(bounds.width), Double(bounds.height),
-                         Double(insets.top), Double(insets.bottom))
         }
 
         // Keep the screen awake while the Stream app is foregrounded. iOS

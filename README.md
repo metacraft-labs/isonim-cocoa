@@ -160,8 +160,6 @@ isonim-cocoa/
 │   ├── loading.nim                 # Loading boundary for CocoaRenderer
 │   ├── uikit_renderer.nim          # UIKitRenderer (UIKit, iOS)
 │   ├── uikit_loading.nim           # Loading boundary for UIKitRenderer
-│   ├── app_entry.nim               # iOS branded controls entry
-│   ├── app_entry_native.nim        # iOS native controls entry
 │   ├── appkit/                     # NSView wrappers (window, layout, ...)
 │   ├── uikit/                      # UIView wrappers (iOS counterparts)
 │   ├── renderer/                   # Renderer-internal helpers
@@ -176,6 +174,17 @@ The Task Manager demo lives in
 canonical shared core (`task_app/core/{vm,views}.nim`) is consumed by
 the TUI / web / GPUI / Freya / Cocoa flavours from a single source.
 
+The iOS app's Nim-driven Xcode targets (`IsoNim-Branded`,
+`IsoNim-NimNative`, `IsoNim-Stream`) run the same task app from its iOS
+composition root, `isonim-examples/task_app/main_ios.nim`: its ViewModel
+over the real task service over a store, rendered by `UIKitRenderer` with native UIKit
+controls. `just build-nim-sim` (or `just build-nim-ios` for a device)
+builds it into `build/libtask_app_ios.a`, and `just xcode-build-nim-sim`
+builds both app targets for the simulator. The Swift shell calls
+`isonim_task_start` to mount the app into its root view and
+`isonim_task_stop` to dispose it. `IsoNim-Baseline` and `IsoNim-Native`
+are pure Swift references.
+
 ## Related projects
 
 - [IsoNim](https://github.com/metacraft-labs/isonim) defines the
@@ -184,7 +193,7 @@ the TUI / web / GPUI / Freya / Cocoa flavours from a single source.
   view tree drives each of them; see the [Architecture](#architecture)
   section above for how the Cocoa renderer maps it onto AppKit and UIKit.
 - Render streaming: the `IsoNim-Stream` Xcode target (`ios-app/StreamSources/`,
-  `just deploy-stream`) runs the branded UI on an iPhone and serves its
+  `just deploy-stream`) runs the task app on an iPhone and serves its
   rendered frames over TCP port 8200, advertised over Bonjour as
   `_isonim-stream._tcp.`; `just test-stream-frame ip=<ip>` checks the
   first frame.

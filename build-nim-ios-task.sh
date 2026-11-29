@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# build-nim-ios-task.sh — Compile the IsoNim task_app demo to an iOS
-# ARM64 static library that the Stream app links against.
+# build-nim-ios-task.sh — Compile the IsoNim task app to an iOS
+# ARM64 static library that the iOS app's Nim-driven targets (the Branded,
+# NimNative and Stream schemes) link against.
 #
-# Mirrors `build-nim-ios.sh` for the branded scene but builds
-# `task_app/main_ios.nim` (the M-EVP-14 iOS port of the seeded
-# task_app demo) and emits `build/libtask_app_ios.a` exposing the
-# `isonim_task_start` C-ABI entry point.
-#
-# Why a separate script: `build-nim-ios.sh` is the load-bearing path
-# for the legacy Branded scheme and adding `--path:../isonim-examples`
-# + the seeded composition root to that script would risk regressing
-# it. The two libs co-exist; the Stream app's `OTHER_LDFLAGS` lists
-# both.
+# Builds `task_app/main_ios.nim`, the task app's iOS composition root in
+# isonim-examples, and emits `build/libtask_app_ios.a` exposing the
+# `isonim_task_start` / `isonim_task_stop` C-ABI entry points.
+# `build-nim-ios.sh` runs this script.
 #
 # IMPORTANT: This script uses /usr/bin/ tools explicitly to bypass
 # Nix wrappers that don't support iOS cross-compilation.

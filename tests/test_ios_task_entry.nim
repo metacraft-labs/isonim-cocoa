@@ -1,0 +1,203 @@
+## Tests for the entry the iOS app's Nim-driven targets call: the task
+## app's iOS composition root (`isonim-examples/task_app/main_ios.nim`),
+## which the Branded, NimNative and Stream schemes link as
+## `build/libtask_app_ios.a` and start with `isonim_task_start`.
+##
+## iOS only: built as an iOS simulator executable and run on a simulator
+## device by `scripts/test-ios-sim.sh` (`just test-ios-sim`). The sibling
+## paths it needs (isonim-examples, isonim-render-serve) are in
+## `test_ios_task_entry.nim.cfg`, the same ones `build-nim-ios-task.sh`
+## passes.
+##
+## What is checked, each by what UIKit holds:
+##
+## - a mount attaches the app shell to the host view in its safe area,
+##   shows the store's three sample tasks and lays every row out;
+## - an action's answer reaches the views only when the app's event loop is
+##   pumped, and the main run-loop observer the mount installs does pump
+##   it (UIKit runs no Nim event loop, so without it a tap changes
+##   nothing);
+## - unmounting disposes the ViewModel and detaches the views, and the C
+##   ABI pair `isonim_task_start` / `isonim_task_stop` does the same.
+##
+## NO MOCKS: real UIKit views created on the process's main thread, the
+## real ViewModel and the real task service over an in-memory store (the
+## services the on-device demo runs).
+
+import std/unittest
+import isonim_cocoa/objc_runtime
+import isonim_cocoa/uikit/views
+import task_app/main_ios
+import nim_everywhere/async_compat
+
+# ---------------------------------------------------------------------------
+# Main run loop, to show that the mount's observer pumps the app
+# ---------------------------------------------------------------------------
+
+type
+  CFStringRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
+  CFRunLoopRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
+  CFRunLoopTimerRef {.importc, header: "<CoreFoundation/CoreFoundation.h>".} = pointer
+  CFRunLoopTimerCallBack = proc(timer: CFRunLoopTimerRef; info: pointer) {.cdecl.}
+
+var kCFRunLoopDefaultMode {.importc, header: "<CoreFoundation/CoreFoundation.h>".}: CFStringRef
+
+proc CFAbsoluteTimeGetCurrent(): cdouble
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+proc CFRunLoopGetMain(): CFRunLoopRef
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+proc CFRunLoopTimerCreate(allocator: pointer; fireDate, interval: cdouble;
+                          flags: culong; order: clong;
+                          callout: CFRunLoopTimerCallBack;
+                          context: pointer): CFRunLoopTimerRef
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+proc CFRunLoopAddTimer(rl: CFRunLoopRef; timer: CFRunLoopTimerRef;
+                       mode: CFStringRef)
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+proc CFRunLoopRunInMode(mode: CFStringRef; seconds: cdouble;
+                        returnAfterSourceHandled: bool): cint
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+proc CFRelease(cf: pointer)
+  {.importc, header: "<CoreFoundation/CoreFoundation.h>".}
+
+proc noopTimer(timer: CFRunLoopTimerRef; info: pointer) {.cdecl.} = discard
+
+proc runMainLoopOnce() =
+  ## Run the main run loop until a one-shot timer 50 ms away fires. The
+  ## loop goes to sleep waiting for it, so its before-waiting observers run
+  ## once, as they do after UIKit has handled a tap.
+  let timer = CFRunLoopTimerCreate(nil, CFAbsoluteTimeGetCurrent() + 0.05,
+                                   0, 0, 0, noopTimer, nil)
+  CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode)
+  discard CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, true)
+  CFRelease(timer)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+# The C ABI the Swift shells call, linked from the same module.
+proc isonim_task_start(rootView: pointer; width, height, saTop, saBottom: cdouble)
+  {.importc, cdecl.}
+proc isonim_task_stop() {.importc, cdecl.}
+
+const
+  ScreenW = 402.0     # iPhone 17 Pro, points
+  ScreenH = 874.0
+  SafeTop = 62.0
+  SafeBottom = 34.0
+
+proc newHost(): Id =
+  result = uiViewNew()
+  msgSendVoidCGRect(result, sel("setFrame:"), CGRect(
+    size: CGSize(width: ScreenW, height: ScreenH)))
+
+proc frameOf(v: UIKitElement): CGRect = msgSendCGRect(Id(v), sel("frame"))
+
+proc rows(m: TaskAppMount): seq[UIKitElement] =
+  ## The task rows in the list, in UIKit's subview order.
+  let list = leavesFor(m.vm).listNode
+  for i in 0 ..< uiSubviewCount(Id(list)):
+    result.add UIKitElement(uiSubviewAtIndex(Id(list), i))
+
+proc rowLabel(row: UIKitElement): string =
+  UIKitRenderer().textContent(UIKitRenderer().nthChild(row, 1))
+
+proc rowSwitch(row: UIKitElement): UIKitElement =
+  UIKitRenderer().nthChild(row, 0)
+
+# ---------------------------------------------------------------------------
+
+suite "iOS task app entry":
+
+  test "a mount attaches the app in the safe area and shows the inbox":
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom,
+                         pumpOnMainRunLoop = false)
+    check m.isMounted
+    check uiSuperview(Id(m.root)) == host
+    let f = frameOf(m.root)
+    check f.origin.y == SafeTop
+    check f.size.width == ScreenW
+    check f.size.height == ScreenH - SafeTop - SafeBottom
+    check totalCount(m.vm) == 3
+    let rs = rows(m)
+    check rs.len == 3
+    if rs.len == 3:
+      check rowLabel(rs[0]) == "Buy groceries"
+      check rowLabel(rs[1]) == "Walk the dog"
+      for r in rs:
+        # Laid out: every row has a frame inside the list.
+        check frameOf(r).size.height > 0
+        check frameOf(r).size.width > 0
+      check frameOf(rs[1]).origin.y > frameOf(rs[0]).origin.y
+    unmountTaskApp(m)
+
+  test "an action's answer is shown once the app's event loop is pumped":
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom,
+                         pumpOnMainRunLoop = false)
+    UIKitRenderer().fireEvent(rowSwitch(rows(m)[0]), "click")
+    # The service answers on the next turn of the event loop.
+    check completedCount(m.vm) == 0
+    check rowLabel(rows(m)[0]) == "Buy groceries"
+    pumpTaskApp(m)
+    check completedCount(m.vm) == 1
+    check rowLabel(rows(m)[0]) == "Buy groceries (done)"
+
+    m.vm.setInputText("Write the entry test")
+    UIKitRenderer().fireEvent(leavesFor(m.vm).addBtn, "click")
+    pumpTaskApp(m)
+    check totalCount(m.vm) == 4
+    let rs = rows(m)
+    check rs.len == 4
+    if rs.len == 4:
+      check rowLabel(rs[3]) == "Write the entry test"
+      # The new row was laid out by the pump, below the others.
+      check frameOf(rs[3]).size.height > 0
+      check frameOf(rs[3]).origin.y > frameOf(rs[2]).origin.y
+    unmountTaskApp(m)
+
+  test "the mount's main run-loop observer pumps the app":
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom)
+    UIKitRenderer().fireEvent(rowSwitch(rows(m)[1]), "click")
+    check completedCount(m.vm) == 0
+    runMainLoopOnce()
+    check completedCount(m.vm) == 1
+    check rowLabel(rows(m)[1]) == "Walk the dog (done)"
+    unmountTaskApp(m)
+    # Removed with the mount: a later turn of the loop runs nothing of it.
+    runMainLoopOnce()
+
+  test "unmounting disposes the ViewModel and detaches the views":
+    let host = newHost()
+    let m = mountTaskApp(host, ScreenW, ScreenH, SafeTop, SafeBottom,
+                         pumpOnMainRunLoop = false)
+    let vm = m.vm
+    let root = m.root
+    # A write in flight when the mount ends: its answer must not reach the
+    # disposed ViewModel.
+    UIKitRenderer().fireEvent(rowSwitch(rows(m)[0]), "click")
+    unmountTaskApp(m)
+    check not m.isMounted
+    check vm.isDisposed
+    check uiSuperview(Id(root)).isNil
+    check uiSubviewCount(host) == 0
+    # Turn the event loop by hand: the write's answer arrives, and the
+    # disposed ViewModel does not take it.
+    drainPlatformCallbacks()
+    check completedCount(vm) == 0
+    pumpTaskApp(m)           # does nothing once unmounted
+    unmountTaskApp(m)        # a second unmount does nothing
+
+  test "isonim_task_start mounts into the host and isonim_task_stop ends it":
+    let host = newHost()
+    isonim_task_start(pointer(host), ScreenW, ScreenH, SafeTop, SafeBottom)
+    check uiSubviewCount(host) == 1
+    # A second start replaces the first mount instead of stacking another.
+    isonim_task_start(pointer(host), ScreenW, ScreenH, SafeTop, SafeBottom)
+    check uiSubviewCount(host) == 1
+    isonim_task_stop()
+    check uiSubviewCount(host) == 0
+    isonim_task_stop()       # nothing to stop
