@@ -44,6 +44,18 @@ proc alertAddButton*(alert: Id; title: string) =
   discard msgSend(alert, sel("addButtonWithTitle:"), nsTitle)
   release(nsTitle)
 
+proc alertLayout*(alert: Id) =
+  ## Lay the alert's window out now from its current configuration
+  ## (message, informative text, style, buttons, accessory view).
+  ##
+  ## NSAlert lays out lazily, just before it is shown. Until then its
+  ## `window` holds the unconfigured template it was loaded from: a
+  ## placeholder icon, a help button, a "<Do not show this message again>"
+  ## checkbox and none of the added buttons. Call this before reading or
+  ## capturing `window` without running the alert.
+  ## https://developer.apple.com/documentation/appkit/nsalert/layout()
+  msgSendVoid(alert, sel("layout"))
+
 proc alertButtons(alert: Id): Id =
   ## Get the NSArray of buttons.
   msgSend(alert, sel("buttons"))

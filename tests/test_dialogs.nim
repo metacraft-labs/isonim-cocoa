@@ -195,6 +195,11 @@ suite "NSAlert - Snapshot":
     let alert = newNSAlert("Test Alert", "This is a test message", 2)
     alertAddButton(alert, "OK")
     alertAddButton(alert, "Cancel")
+    # NSAlert lays its window out lazily, just before display. Without this
+    # the window still holds the unconfigured template (placeholder icon,
+    # help button, suppression checkbox, no buttons), and the snapshot would
+    # show neither the critical style nor the two buttons it is named for.
+    alertLayout(alert)
     # NSAlert has a window property with contentView we can snapshot
     let alertWindow = msgSend(alert, sel("window"))
     if not alertWindow.isNil:
