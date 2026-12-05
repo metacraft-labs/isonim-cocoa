@@ -1,0 +1,15 @@
+# actionlint configuration.
+#
+# actionlint validates `runs-on` against GitHub's hosted-runner labels and the
+# standard self-hosted ones (self-hosted, linux, macos, windows, x64, arm64).
+# The labels below belong to Metacraft self-hosted runners, so actionlint
+# cannot know them and would otherwise report each one as unknown. Declaring
+# them keeps the runner-label check on: a misspelt label is still an error.
+self-hosted-runner:
+  labels:
+    # The persistent m3 macOS runners, which carry a full Xcode with the
+    # iPhoneSimulator SDK. ci.yml's ios-sim-tests job selects them with these
+    # labels; the ephemeral macOS VMs do not carry them.
+    - darwin
+    - nix-darwin
+    - aarch64-darwin
