@@ -1,12 +1,18 @@
 # Cross-repo siblings cloned by setup-dev-env to ../<name>.
 #
-# The macOS suites compile against both: `nim.cfg` puts `../isonim/src` and
-# `../nim-everywhere/src` on the module path (isonim's `isonim/core/platform`
-# imports `nim_everywhere/platform`).
+# The macOS suites compile against the first two: `nim.cfg` puts
+# `../isonim/src` and `../nim-everywhere/src` on the module path (isonim's
+# `isonim/core/platform` imports `nim_everywhere/platform`).
 #
-# The revisions are explicit because `repro.lock` cannot answer for these two:
+# `just test-ios-sim` also needs the last two: the iOS task, settings and
+# stream entries import the apps' composition roots from `../isonim-examples`,
+# and those import element-tree attributes from `../isonim-render-serve/src`.
+#
+# The revisions are explicit because `repro.lock` cannot answer for these:
 # `repro.nim` declares no `uses: "isonim"` edge (the Linux build graph reaches
 # no sibling), so the committed lock pins this repo only, and a bare name
 # would be refused as unpinned. Move a pin by editing the SHA here.
 isonim=db4c4a4c160db6260f93078d808b986a0c1af7e4  # isonim@agents (2026-11-29): carries the loading boundary test-loading needs
 nim-everywhere=cc97d76aeca9a8dcf36d1324583f4f2dc1d45d32  # nim-everywhere@agents (2026-11-29): the revision isonim's own lock pins
+isonim-examples=5c9089ac42cdfb544a33e533a1e8ba3e97ed39d8  # isonim-examples@agents (2026-12-22)
+isonim-render-serve=9fcfae34a5e93d8e645754e0a115e30b27740c44  # isonim-render-serve@agents (2026-12-22)
