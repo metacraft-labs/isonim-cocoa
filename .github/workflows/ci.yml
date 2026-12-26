@@ -8,6 +8,7 @@ on:
 
 jobs:
   nim-tests:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Nim tests (macOS)
     # macOS-only by nature (AppKit/Cocoa bindings); single macOS Nix class.
     runs-on: [self-hosted, macos, arm64]
@@ -112,6 +113,7 @@ jobs:
       # AppKit surface here.
 
   ios-sim-tests:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: UIKit tests (iOS simulator)
     # `darwin, nix-darwin, aarch64-darwin` (the persistent macOS runners): the
     # UIKit suites need a full Xcode with the iPhoneSimulator SDK, an iOS
