@@ -34,6 +34,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            isonim
+            nim-everywhere
+          permission-contents: read
 
       - uses: actions/checkout@v4
 
@@ -42,6 +46,10 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
+          # The repositories the token reads.
+          repositories: |
+            isonim
+            nim-everywhere
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
 
@@ -138,6 +146,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            isonim
+            nim-everywhere
+          permission-contents: read
 
       - uses: actions/checkout@v4
 
@@ -146,6 +158,10 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
+          # The repositories the token reads.
+          repositories: |
+            isonim
+            nim-everywhere
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
 
