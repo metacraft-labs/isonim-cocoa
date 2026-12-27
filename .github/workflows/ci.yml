@@ -10,11 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  # macOS arm64: temporary exception, runs on GitHub's hosted runner.
+  # Owner: promotions. Follow-up: the leg returns to our own runners when
+  # their capacity is back.
+  choose-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: macos-26
+      fallback: '["self-hosted","macos","arm64"]'
+
   nim-tests:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: choose-macos
     name: Nim tests (macOS)
     # macOS-only by nature (AppKit/Cocoa bindings); single macOS Nix class.
-    runs-on: [self-hosted, macos, arm64]
+    runs-on: ${{ fromJSON(needs.choose-macos.outputs.runs_on) }}
     steps:
       - uses: actions/checkout@v4
 
