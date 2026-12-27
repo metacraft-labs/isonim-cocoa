@@ -20,6 +20,9 @@ on:
   pull_request:
     branches: [main, dev, stable]
 
+permissions:
+  contents: read
+
 jobs:
   # The Linux arm64 leg runs on the runner this job chooses: GitHub's hosted
   # ubuntu-24.04-arm for a public repository, our own arm64 runners otherwise.
@@ -59,32 +62,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # A read-only token for the siblings setup-dev-env clones. The App secrets
-      # are set per repository: GitHub's free plan does not give private
-      # repositories organization secrets.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-          repositories: |
-            isonim
-            nim-everywhere
-          permission-contents: read
-
       - name: Setup dev env (reprobuild flavor)
         # setup-dev-env clones the siblings listed in .github/sibling-repos
         # at the revisions recorded there, before materialising the env.
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          # The repositories the token reads.
-          repositories: |
-            isonim
-            nim-everywhere
+          gh-token: ${{ github.token }}
 
       - name: repro build
         # Builds the conventional `build` collection declared in
