@@ -2,6 +2,14 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# `{{rq}}` / `{{rqj}}` (runquota.just) in front of a heavy command make it take
+# a lease from the host's RunQuota budget first, so several checkouts, agent
+# sessions or CI jobs on one host share one budget. Where RunQuota is not
+# installed both are empty and the recipes run the commands as before.
+# `just test-runquota-bridge` checks that every heavy command takes one.
+import 'runquota.just'
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Environment
 # ─────────────────────────────────────────────────────────────────────────────
@@ -49,7 +57,7 @@ build:
         test_videotoolbox_dim_envelope \
         test_videotoolbox_resize_lifecycle \
         test_videotoolbox_round_trip; do \
-      nim c -d:release --mm:orc --threads:on --hints:off \
+      {{rq}} nim c -d:release --mm:orc --threads:on --hints:off \
         --nimcache:"nimcache/build/$stem" \
         --out:"build/test-bin/$stem" "tests/$stem.nim"; \
     done
@@ -64,15 +72,15 @@ build:
 
 # Run ObjC runtime tests (M0)
 test-objc:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_objc_runtime tests/test_objc_runtime.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_objc_runtime tests/test_objc_runtime.nim
 
 # Run AppKit view tests (M1)
 test-views:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_appkit_views tests/test_appkit_views.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_appkit_views tests/test_appkit_views.nim
 
 # Run renderer tests (M2)
 test-renderer:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
 
 # Run test infrastructure tests (nimcache locality, `just test` coverage,
 # the non-macOS arms of the capture suites reporting SKIPPED, the timers the
@@ -80,11 +88,11 @@ test-renderer:
 # `just --dry-run test` which suites this recipe tree runs and fails naming
 # any `tests/test_*.nim` it misses, so a new suite must be added to a recipe.
 test-infra:
-    nim c -r --outdir:build/tests --hints:off tests/test_nimcache_is_worktree_local.nim
-    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_just_test_runs_every_suite tests/test_just_test_runs_every_suite.nim
-    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_non_macos_placeholders_skip tests/test_non_macos_placeholders_skip.nim
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_main_thread_timers tests/test_main_thread_timers.nim
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
+    {{rq}} nim c -r --outdir:build/tests --hints:off tests/test_nimcache_is_worktree_local.nim
+    {{rq}} nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_just_test_runs_every_suite tests/test_just_test_runs_every_suite.nim
+    {{rq}} nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_non_macos_placeholders_skip tests/test_non_macos_placeholders_skip.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_main_thread_timers tests/test_main_thread_timers.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_snapshots tests/test_snapshots.nim
 
 # Run the loading boundary tests: the Cocoa `Loading` in real AppKit views
 # (fallback while a value loads, content once it answers), then IsoNim's
@@ -92,8 +100,8 @@ test-infra:
 # isonim's `core/loading` and its conformance suite from the `../isonim`
 # sibling, so that checkout must carry the loading boundary.
 test-loading:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_loading tests/test_loading.nim
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_loading_boundary_conformance tests/test_loading_boundary_conformance.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_loading tests/test_loading.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_loading_boundary_conformance tests/test_loading_boundary_conformance.nim
 
 # Check that no source or test uses IsoNim's retired resource, suspense or
 # transition APIs, and that no IsoNim code keeps hand-written async state
@@ -101,7 +109,7 @@ test-loading:
 # primitive replaces. It reads the checkout's Nim files and imports only the
 # standard library, so it needs neither AppKit nor the isonim sibling.
 test-no-legacy-apis:
-    nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
+    {{rq}} nim c -r --outdir:build/tests --hints:off --nimcache:nimcache/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
 
 # Run the AppKit binding suites: accessibility, Auto Layout, dialogs, app
 # lifecycle, media, navigation containers, progress, scroll and table views,
@@ -121,13 +129,13 @@ test-bindings:
         test_scrollview \
         test_selectioncontrols \
         test_textcontrols; do \
-      nim c -r --outdir:build/tests --nimcache:"nimcache/$stem" "tests/$stem.nim"; \
+      {{rq}} nim c -r --outdir:build/tests --nimcache:"nimcache/$stem" "tests/$stem.nim"; \
     done
 
 # Run the theme integration tests: IsoNim's theme tokens applied by
 # CocoaRenderer (imports isonim's `theming/theme` from the `../isonim` sibling).
 test-theme:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_theme_cocoa tests/test_theme_cocoa.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_theme_cocoa tests/test_theme_cocoa.nim
 
 # Run the Metal capture and VideoToolbox encoder suites that `just build`
 # compiles, with the same flags (`repro.nim`'s test edges), so on macOS they
@@ -140,18 +148,18 @@ test-capture:
         test_videotoolbox_dim_envelope \
         test_videotoolbox_resize_lifecycle \
         test_videotoolbox_round_trip; do \
-      nim c -r -d:release --mm:orc --threads:on --hints:off \
+      {{rq}} nim c -r -d:release --mm:orc --threads:on --hints:off \
         --nimcache:"nimcache/build/$stem" \
         --out:"build/test-bin/$stem" "tests/$stem.nim"; \
     done
 
 # Run cross-renderer tests (requires isonim core as sibling)
 test-cross:
-    nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
+    {{rq}} nim c -r --outdir:build/tests --path:../isonim/src --nimcache:nimcache/test_cross_renderer tests/test_cross_renderer.nim
 
 # Render all branded scenario snapshots and compare them with their goldens
 test-scenarios:
-    nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_scenarios tests/test_scenario_snapshots.nim
 
 # Run the UIKit suites on the iOS simulator: `UIKitRenderer`'s tree
 # operations checked against UIKit's own `subviews`, IsoNim's loading
@@ -172,7 +180,7 @@ test-scenarios:
 # name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
 # fails the recipe. Runs inside or outside the dev shell.
 test-ios-sim:
-    scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim tests/test_ios_task_library.m tests/test_ios_stream_library.m
+    {{rq}} scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim tests/test_ios_task_library.m tests/test_ios_stream_library.m
 
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
@@ -193,12 +201,12 @@ test-all: test test-cross test-scenarios test-ios-sim xcode-test-sim
 # Cocoa needs no Rust shim — AppKit is linked directly via the
 # `{.passL: "-framework AppKit".}` pragmas inside isonim_cocoa.
 demo-build:
-    nim c --path:../isonim/src --path:../isonim-examples --path:../isonim-cocoa/src --nimcache:nimcache/demo ../isonim-examples/task_app/main_cocoa.nim
+    {{rq}} nim c --path:../isonim/src --path:../isonim-examples --path:../isonim-cocoa/src --nimcache:nimcache/demo ../isonim-examples/task_app/main_cocoa.nim
 
 # Run the canonical task-app demo (headless mode). Sources live in
 # `isonim-examples/task_app/` per the EX-M5 migration.
 demo-run:
-    nim c -r --path:../isonim/src --path:../isonim-examples --path:../isonim-cocoa/src --nimcache:nimcache/demo ../isonim-examples/task_app/main_cocoa.nim
+    {{rq}} nim c -r --path:../isonim/src --path:../isonim-examples --path:../isonim-cocoa/src --nimcache:nimcache/demo ../isonim-examples/task_app/main_cocoa.nim
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Xcode project (generated via XcodeGen)
@@ -210,7 +218,7 @@ xcode-generate:
 
 # Build iOS app for simulator (env -i avoids Nix linker pollution)
 xcode-build-sim: xcode-generate
-    /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
         -project IsoNimCocoa.xcodeproj \
@@ -227,7 +235,7 @@ xcode-build-sim: xcode-generate
 # (`XCODE_DERIVED_DATA` overrides), and fails on a failing or empty run.
 # CI runs it in the `ios-sim-tests` job of `.github/workflows/ci.yml`.
 xcode-test-sim: xcode-generate
-    scripts/xcode-test-sim.sh
+    {{rq}} scripts/xcode-test-sim.sh
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Device deployment
@@ -236,7 +244,7 @@ xcode-test-sim: xcode-generate
 # Build iOS app for device (ARM64, signed), into build/DerivedData so
 # `deploy-device` installs this checkout's build and no other.
 xcode-build-device: xcode-generate
-    /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
         -project IsoNimCocoa.xcodeproj \
@@ -265,7 +273,7 @@ deploy-device: xcode-build-device
 _deploy-target target app:
     #!/usr/bin/env bash
     set -euo pipefail
-    /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
@@ -309,7 +317,7 @@ build-nim-sim:
 # Build the Nim-driven app target (Branded) for the iOS Simulator against a
 # freshly built simulator library (env -i avoids Nix linker pollution).
 xcode-build-nim-sim: build-nim-sim xcode-generate
-    /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
         -project IsoNimCocoa.xcodeproj \
@@ -368,7 +376,7 @@ build-nim-ios-task:
 build-stream: build-nim-ios-stream xcode-generate
     #!/usr/bin/env bash
     set -euo pipefail
-    /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild build \
@@ -481,7 +489,7 @@ test-stream-frame ip="iPhone.local":
 # (`xcode-test-sim`).
 # ci-test-audit: manual-only (needs a connected iPhone and a signing team)
 test-device: xcode-generate
-    /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
+    {{rq}} /usr/bin/env -i HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
       DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
       /usr/bin/xcodebuild test \
@@ -522,3 +530,10 @@ clean:
 # Clean only Nim build artifacts
 clean-nim:
     rm -rf nimcache/
+
+# Every heavy command above takes a RunQuota lease, and the check fails when
+# the prefix is removed (tests/test_runquota_bridge.sh; needs `runquota` and
+# `runquotad` on PATH).
+test-runquota-bridge:
+    bash tests/test_runquota_bridge.sh --require
+    bash tests/test_runquota_bridge.sh --require --mutate-drop-bridge
