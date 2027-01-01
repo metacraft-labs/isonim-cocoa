@@ -81,6 +81,7 @@ jobs:
         with:
           env-flavor: reprobuild
           gh-token: ${{ github.token }}
+          repositories: isonim-cocoa
 
       - name: repro build
         # Builds the conventional `build` collection declared in

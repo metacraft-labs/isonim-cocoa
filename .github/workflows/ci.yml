@@ -39,6 +39,7 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ github.token }}
+          repositories: isonim-cocoa
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
 
@@ -136,6 +137,7 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ github.token }}
+          repositories: isonim-cocoa
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
 
