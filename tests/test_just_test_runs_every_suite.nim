@@ -47,6 +47,7 @@ const
   TestAllOnly = ["tests/test_cross_renderer.nim",
                  "tests/test_scenario_snapshots.nim",
                  "tests/test_uikit_renderer.nim",
+                 "tests/test_css_capabilities_uikit.nim",
                  "tests/test_uikit_loading_boundary_conformance.nim",
                  "tests/test_run_loop_pump.nim",
                  "tests/test_ios_task_entry.nim",

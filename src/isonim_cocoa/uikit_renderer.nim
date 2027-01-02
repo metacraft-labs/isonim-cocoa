@@ -114,31 +114,6 @@ proc newUIKitCallbackTarget*(callbackId: int32): Id =
   discard object_setInstanceVariable(result, "nimCallbackId".cstring,
                                       cast[pointer](cast[int](callbackId)))
 
-# ===========================================================================
-# Color parsing (duplicated from renderer.nim to avoid AppKit dependency)
-# ===========================================================================
-
-proc parseHexColor(hex: string): tuple[r, g, b, a: cdouble] =
-  ## Parse a hex color string like "#RRGGBB" or "#RRGGBBAA".
-  var h = hex.strip()
-  if h.len > 0 and h[0] == '#':
-    h = h[1..^1]
-  if h.len == 6:
-    let r = parseHexInt(h[0..1])
-    let g = parseHexInt(h[2..3])
-    let b = parseHexInt(h[4..5])
-    result = (cdouble(r) / 255.0, cdouble(g) / 255.0, cdouble(b) / 255.0, 1.0)
-  elif h.len == 8:
-    let r = parseHexInt(h[0..1])
-    let g = parseHexInt(h[2..3])
-    let b = parseHexInt(h[4..5])
-    let a = parseHexInt(h[6..7])
-    result = (cdouble(r) / 255.0, cdouble(g) / 255.0, cdouble(b) / 255.0, cdouble(a) / 255.0)
-  elif h == "transparent":
-    result = (0.0, 0.0, 0.0, 0.0)
-  else:
-    result = (0.0, 0.0, 0.0, 1.0)
-
 proc resolveStyleValue(prop, value: string): string =
   case prop
   of "background-color", "color", "border-color":
@@ -274,11 +249,12 @@ proc applyUIStyle(elem: UIKitElement; prop, value: string) =
   of "font-weight":
     if inf != nil and inf.kind in {uekLabel, uekText, uekInput}:
       inf.fontWeight = value
-      if inf.fontSize > 0:
-        if value == "bold":
-          uiSetBoldFontSize(view, inf.fontSize)
-        else:
-          uiSetFontSize(view, inf.fontSize)
+      # A label or a field that was given no size has UIKit's own, 17.
+      let size = if inf.fontSize > 0: inf.fontSize else: 17.0
+      if value == "bold":
+        uiSetBoldFontSize(view, size)
+      else:
+        uiSetFontSize(view, size)
   of "border-radius":
     let radius = try: parseFloat(resolved.replace("px", "").strip()) except: 0.0
     uiSetCornerRadius(view, radius)

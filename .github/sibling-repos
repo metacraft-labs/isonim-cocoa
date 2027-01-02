@@ -12,7 +12,7 @@
 # `repro.nim` declares no `uses: "isonim"` edge (the Linux build graph reaches
 # no sibling), so the committed lock pins this repo only, and a bare name
 # would be refused as unpinned. Move a pin by editing the SHA here.
-isonim=f4a0b1763134140d5fd12c317bf1e33dad1bf514  # isonim@agents (2026-11-29): carries the loading boundary test-loading needs, and the layout fix test-ios-sim needs (`min-width: 0` clears a minimum)
+isonim=96f6616b8fd10a1822dc5a1a08632fd029d9bbf2  # isonim@agents (2027-01-02): carries `isonim/css/values/capabilities`, which the CSS lists' tests need
 nim-everywhere=cc97d76aeca9a8dcf36d1324583f4f2dc1d45d32  # nim-everywhere@agents (2026-11-29): the revision isonim's own lock pins
 isonim-examples=5c9089ac42cdfb544a33e533a1e8ba3e97ed39d8  # isonim-examples@agents (2026-12-22)
 isonim-render-serve=9fcfae34a5e93d8e645754e0a115e30b27740c44  # isonim-render-serve@agents (2026-12-22)

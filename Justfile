@@ -81,6 +81,7 @@ test-views:
 # Run renderer tests (M2)
 test-renderer:
     {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_renderer tests/test_renderer.nim
+    {{rq}} nim c -r --outdir:build/tests --nimcache:nimcache/test_css_capabilities_appkit tests/test_css_capabilities_appkit.nim
 
 # Run test infrastructure tests (nimcache locality, `just test` coverage,
 # the non-macOS arms of the capture suites reporting SKIPPED, the timers the
@@ -180,7 +181,7 @@ test-scenarios:
 # name>` picks one). Needs Xcode with an iOS simulator runtime; a missing one
 # fails the recipe. Runs inside or outside the dev shell.
 test-ios-sim:
-    {{rq}} scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim tests/test_ios_task_library.m tests/test_ios_stream_library.m
+    {{rq}} scripts/test-ios-sim.sh tests/test_uikit_renderer.nim tests/test_css_capabilities_uikit.nim tests/test_uikit_loading_boundary_conformance.nim tests/test_run_loop_pump.nim tests/test_ios_task_entry.nim tests/test_ios_settings_entry.nim tests/test_ios_task_library.m tests/test_ios_stream_library.m
 
 # Run all headless Nim tests
 test: test-objc test-views test-renderer test-infra test-bindings test-theme test-capture test-loading test-no-legacy-apis
